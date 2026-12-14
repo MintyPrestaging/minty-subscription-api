@@ -184,3 +184,30 @@ def test_the_viewers_own_and_read_only_rows_count_together(shop):
     assert body["total"] == 2
     rows = {i["entity_name"]: i["can_manage"] for i in body["entities"]}
     assert rows == {"Acme Shop": False, "Viewer Shop": True}
+
+
+def test_a_lapsed_trial_nobody_pays_for_reads_trial_expired_on_the_payers_row(shop):
+    """M63 (the user, 2026-12-14): a trial lapses with no payer (a trial establishes none), then
+    the other module is bought. The payer's list read only the rows naming them, so the lapsed
+    trial's row never reached it and the cell offered Start Trial while the open row said Trial
+    Expired. Every row of the payer's company is read; the payer's own wins per module."""
+    from datetime import timedelta
+
+    from minty_db.models import EntityModuleSubscription
+
+    from billing.services import clock, store
+
+    owner, entity = shop
+    lapsed = clock.now() - timedelta(days=3)
+    store.upsert_module_row(entity.id, "PAYMENT_REQUEST", phase="trial", trial_end=lapsed)
+    store.upsert_module_row(entity.id, MODULE, phase="active", first_billed_at=lapsed)
+    EntityModuleSubscription.objects.filter(entity_id=entity.id, function_code=MODULE).update(
+        payer_user_id=owner.id
+    )
+
+    (item,) = _list(owner)["entities"]
+
+    modules = {m["code"]: m["status"] for m in item["modules"]}
+    assert modules["PAYMENT_REQUEST"] == "trial_expired"
+    assert modules[MODULE] != "not_subscribed"
+    assert item["can_manage"] is True

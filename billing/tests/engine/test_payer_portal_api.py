@@ -250,6 +250,12 @@ def payer_portal(app, monkeypatch):
             policy, "current", lambda: SimpleNamespace(past_due_window_days=7)
         )
         monkeypatch.setattr(sub_store, "module_rows_for_payer", lambda _u: rows)
+        # Every row of the payer's companies, payer or not (M63): the same synthetic rows.
+        monkeypatch.setattr(
+            sub_store,
+            "module_rows_for_entities",
+            lambda ids: [r for r in rows if str(r.entity_id) in {str(i) for i in ids}],
+        )
         monkeypatch.setattr(
             sub_store, "paid_through_for_user", lambda _u: paid_through
         )
