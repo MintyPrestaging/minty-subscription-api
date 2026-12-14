@@ -378,6 +378,7 @@ def test_the_default_cannot_be_removed_while_another_could_take_over(app, wallet
     assert wallet["detached"] == []
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_the_last_method_cannot_be_removed_while_something_still_bills(app, wallet):
     """The next renewal would decline into dunning by design rather than by accident."""
     from billing.services.payment_methods import PaymentMethodError

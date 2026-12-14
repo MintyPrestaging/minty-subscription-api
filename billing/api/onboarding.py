@@ -220,9 +220,10 @@ def billing_accounts(request):
         email, _ = validate_identity(billing_email, None, require_both=False)
         account = sub_store.single_account_for(uid)
         if account is not None:
-            # One account per payer, one card: the card replaces its card, and it answers
-            # as itself.
-            account = payment_methods._make_the_one_card(uid, account, payment_method)
+            # One account per payer, one default card: onboarding's "Change card" saves the
+            # card and makes it the default every entity is charged to (a past-due account's
+            # amount due is charged to it); the other saved cards stay. It answers as itself.
+            account = payment_methods.make_default(uid, account, payment_method, charge_due=True)
         else:
             account = sub_store.create_billing_account(
                 uid, payment_method, billing_email=email, billing_company=billing_company

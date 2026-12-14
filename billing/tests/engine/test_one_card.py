@@ -1,13 +1,16 @@
-"""One subscriber = one billing account = ONE card (owner, 2026-12-12).
+"""One subscriber = one billing account = one DEFAULT card, any number of saved cards
+(Rebecca, 2026-12-12; corrected 2026-12-14).
 
-While ``store.MULTI_BILLING_ACCOUNTS`` is off, a card the payer confirms REPLACES the card
-their one account charges: it becomes the account's card and the Stripe customer's default,
-every other card of theirs is detached at Stripe and taken off the account, and when the
-account is past due the unpaid invoice is charged to the new card straight away. Removing a
-card is refused - the page offers "Change card" instead.
+While ``store.MULTI_BILLING_ACCOUNTS`` is off, every entity the payer pays for is charged to the
+account's default card. A card the payer adds is SAVED beside the others - nothing is detached -
+and becomes the default only when the account has no card it can charge. Making a card the
+default (``billing_accounts.set_default_card``) switches the account and the Stripe customer
+default, and an account that is past due has the total amount due charged to it at once
+(``dunning.settle_account``), and so does correcting the default card's details once the payer
+confirmed it (``payment_methods.update``'s ``charge_due``). A spare card can be removed; the
+default never beside a spare, and as the only card only while nothing is billed to it.
 
-The multi-account behaviour (a card added is a spare on the shelf) is pinned last, with the
-switch turned on.
+The multi-account behaviour is pinned last, with the switch turned on.
 """
 
 from __future__ import annotations
@@ -29,16 +32,16 @@ def multi(monkeypatch):
 
 @pytest.fixture
 def retries(monkeypatch):
-    """``dunning.retry_now`` recorded instead of charging Stripe."""
+    """``dunning.settle_account`` recorded instead of charging Stripe."""
     from billing.services import dunning
 
     calls = []
 
-    def _retry(user_id, entity_id=None, *, group_id=None, expect_invoice=None):
+    def _settle(user_id, group_id):
         calls.append((str(user_id), str(group_id)))
         return {"status": "paid", "attempts": 1, "invoice": "in_1", "reason": None}
 
-    monkeypatch.setattr(dunning, "retry_now", _retry)
+    monkeypatch.setattr(dunning, "settle_account", _settle)
     return calls
 
 
@@ -58,7 +61,28 @@ def _confirm(payer, pm_id):
     return payment_methods._account_for_confirm(payer.id, pm_id, None, None, None)
 
 
-def test_a_new_card_replaces_the_old_one(app, wallet, retries):  # noqa: F811
+def _make_default(payer, account, pm_id):
+    from billing.services import billing_accounts
+
+    return billing_accounts.set_default_card(payer.id, str(account.id), pm_id)
+
+
+@pytest.fixture
+def owned(monkeypatch):
+    """Every ``pm_...`` is the payer's (``_owned`` reads Stripe's customer on the card)."""
+    from billing.services import billing_accounts, payment_methods
+
+    def _own(_uid, pm_id):
+        return "cus_1", {"id": pm_id, "card": {"exp_month": 12, "exp_year": 2099}}
+
+    monkeypatch.setattr(payment_methods, "_owned", _own)
+    monkeypatch.setattr(billing_accounts, "_owned", _own)
+
+
+# --- adding a card -------------------------------------------------------------------
+
+
+def test_a_new_card_is_saved_beside_the_default(app, wallet, retries):  # noqa: F811
     from billing.services import store
 
     payer = _payer()
@@ -69,18 +93,15 @@ def test_a_new_card_replaces_the_old_one(app, wallet, retries):  # noqa: F811
     result = _confirm(payer, "pm_new")
 
     assert result.id == account.id
-    assert result.stripe_payment_method_id == "pm_new"
-    assert _shelf(account.id) == {"pm_new": True}
-    assert wallet["default"] == "pm_new"
-    assert wallet["detached"] == ["pm_old"]
-    # Nothing owed, so nothing is charged.
+    assert result.stripe_payment_method_id == "pm_old"
+    assert _shelf(account.id) == {"pm_old": True, "pm_new": False}
+    assert wallet["default"] == "pm_old"
+    assert wallet["detached"] == []
     assert retries == []
     assert result.retry is None
 
 
-def test_a_loose_card_on_the_customer_is_detached_too(app, wallet, retries):  # noqa: F811
-    """A card on no account (saved before accounts existed) is still a card Minty could be
-    told to charge; one card means none of those either."""
+def test_adding_detaches_nothing_not_even_a_loose_card(app, wallet, retries):  # noqa: F811
     from billing.services import store
 
     payer = _payer()
@@ -89,10 +110,10 @@ def test_a_loose_card_on_the_customer_is_detached_too(app, wallet, retries):  # 
 
     _confirm(payer, "pm_new")
 
-    assert sorted(wallet["detached"]) == ["pm_loose", "pm_old"]
+    assert wallet["detached"] == []
 
 
-def test_the_first_card_opens_the_account_and_detaches_nothing(app, wallet, retries):  # noqa: F811
+def test_the_first_card_opens_the_account_as_its_default(app, wallet, retries):  # noqa: F811
     from billing.services import payment_methods, store
 
     payer = _payer()
@@ -107,8 +128,40 @@ def test_the_first_card_opens_the_account_and_detaches_nothing(app, wallet, retr
     assert wallet["detached"] == []
 
 
-def test_naming_the_account_replaces_its_card_too(app, wallet, retries):  # noqa: F811
-    """The billing page's card form names the account; it is still a change of card."""
+def test_a_card_added_to_an_account_whose_card_is_gone_becomes_the_default(
+    app, wallet, retries  # noqa: F811
+):
+    """The account's card is no longer held at Stripe: there is nothing to charge, so the new
+    card is the default - and a past-due account is charged on it at once."""
+    from billing.services import store
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_gone")
+    store.begin_group_dunning(account.id, datetime_now())
+    wallet["methods"] = [_card("pm_new")]
+
+    result = _confirm(payer, "pm_new")
+
+    assert result.stripe_payment_method_id == "pm_new"
+    assert wallet["default"] == "pm_new"
+    assert retries == [(str(payer.id), str(account.id))]
+    assert result.retry["status"] == "paid"
+
+
+def test_a_card_added_beside_an_expired_default_becomes_the_default(app, wallet, retries):  # noqa: F811
+    from billing.services import store
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    wallet["methods"] = [_card("pm_old", exp_year=2020), _card("pm_new")]
+
+    result = _confirm(payer, "pm_new")
+
+    assert result.stripe_payment_method_id == "pm_new"
+    assert _shelf(account.id) == {"pm_old": False, "pm_new": True}
+
+
+def test_naming_the_account_saves_the_card_as_a_spare_too(app, wallet, retries):  # noqa: F811
     from billing.services import payment_methods, store
 
     payer = _payer()
@@ -117,80 +170,248 @@ def test_naming_the_account_replaces_its_card_too(app, wallet, retries):  # noqa
 
     result = payment_methods._account_for_confirm(payer.id, "pm_new", str(account.id), None, None)
 
-    assert result.stripe_payment_method_id == "pm_new"
-    assert _shelf(account.id) == {"pm_new": True}
-    assert wallet["detached"] == ["pm_old"]
+    assert result.stripe_payment_method_id == "pm_old"
+    assert _shelf(account.id) == {"pm_old": True, "pm_new": False}
+    assert wallet["detached"] == []
 
 
-def test_a_card_another_accounts_companies_still_renew_on_is_kept(app, wallet, retries):  # noqa: F811
-    """A payer who held several accounts before the rule and was not merged yet: detaching
-    the card the OTHER account's companies renew on would fail every one of those renewals."""
-    from datetime import UTC, datetime, timedelta
-
-    from billing.services import store
-
-    payer = _payer()
-    oldest = store.create_billing_account(payer.id, "pm_old")
-    oldest.created_at = datetime.now(UTC) - timedelta(days=3)
-    oldest.save(update_fields=["created_at"])
-    other = store.create_billing_account(payer.id, "pm_other")
-    entity = _entity(None, "Other Ltd")
-    store.upsert_module_row(entity.id, "PETTY_CASH", payer.id, phase="active")
-    store.nominate_group_for_entity(entity.id, payer.id, other.id, source="chosen")
-    wallet["methods"] = [_card("pm_old"), _card("pm_other"), _card("pm_new")]
-
-    _confirm(payer, "pm_new")
-
-    assert wallet["detached"] == ["pm_old"]
+# --- making a card the default ---------------------------------------------------------
 
 
-def test_changing_the_card_while_past_due_charges_it_at_once(app, wallet, retries):  # noqa: F811
+def test_set_as_default_switches_the_account_and_the_stripe_default(
+    app, wallet, retries, owned  # noqa: F811
+):
     from billing.services import store
 
     payer = _payer()
     account = store.create_billing_account(payer.id, "pm_old")
+    store.add_card_to_group(account.id, "pm_new")
+    wallet["methods"] = [_card("pm_old"), _card("pm_new")]
+    wallet["default"] = "pm_old"
+
+    answer = _make_default(payer, account, "pm_new")
+
+    assert _shelf(account.id) == {"pm_old": False, "pm_new": True}
+    assert wallet["default"] == "pm_new"
+    assert wallet["detached"] == []
+    assert retries == []
+    assert answer["retry"] is None
+
+
+def test_set_as_default_while_past_due_charges_the_amount_due(app, wallet, retries, owned):  # noqa: F811
+    from billing.services import store
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    store.add_card_to_group(account.id, "pm_new")
     store.begin_group_dunning(account.id, datetime_now())
     wallet["methods"] = [_card("pm_old"), _card("pm_new")]
 
-    result = _confirm(payer, "pm_new")
+    answer = _make_default(payer, account, "pm_new")
 
     assert retries == [(str(payer.id), str(account.id))]
-    assert result.retry["status"] == "paid"
+    assert answer["retry"]["status"] == "paid"
 
 
-def test_changing_the_card_in_a_silent_grace_charges_it_too(app, wallet, retries):  # noqa: F811
+def test_set_as_default_in_a_silent_grace_charges_it_too(app, wallet, retries, owned):  # noqa: F811
     """Held past due while the processor was failing: no dunning stamp, but the companies
-    are past due all the same, and the new card is how they come back."""
+    are past due all the same, and the new default is how they come back."""
     from billing.services import store
 
     payer = _payer()
     account = store.create_billing_account(payer.id, "pm_old")
+    store.add_card_to_group(account.id, "pm_new")
     entity = _entity(None)
     store.upsert_module_row(entity.id, "PETTY_CASH", payer.id, phase="past_due")
     store.nominate_group_for_entity(entity.id, payer.id, account.id, source="chosen")
     wallet["methods"] = [_card("pm_old"), _card("pm_new")]
 
-    _confirm(payer, "pm_new")
+    _make_default(payer, account, "pm_new")
 
     assert retries == [(str(payer.id), str(account.id))]
 
 
-def test_removing_a_card_is_refused(app, wallet):  # noqa: F811
+def test_choosing_the_card_already_default_charges_nothing(app, wallet, retries, owned):  # noqa: F811
+    from billing.services import store
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    store.begin_group_dunning(account.id, datetime_now())
+    wallet["methods"] = [_card("pm_old")]
+
+    answer = _make_default(payer, account, "pm_old")
+
+    assert retries == []
+    assert answer["retry"] is None
+
+
+def test_a_card_that_is_not_saved_cannot_be_made_default(app, wallet, retries, owned):  # noqa: F811
+    from billing.services import store
+    from billing.services.payment_methods import PaymentMethodError
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    wallet["methods"] = [_card("pm_old")]
+
+    with pytest.raises(PaymentMethodError) as caught:
+        _make_default(payer, account, "pm_other")
+
+    assert caught.value.status == 404
+    assert caught.value.message == "That card isn't one of your saved cards."
+
+
+# --- removing a card -------------------------------------------------------------------
+
+
+def test_a_spare_card_can_be_removed(app, wallet):  # noqa: F811
+    from billing.services import store
+    from billing.services.payment_methods import remove
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    store.add_card_to_group(account.id, "pm_spare")
+    wallet["methods"] = [_card("pm_old"), _card("pm_spare")]
+    wallet["default"] = "pm_old"
+
+    remove(payer.id, "pm_spare")
+
+    assert wallet["detached"] == ["pm_spare"]
+
+
+def test_the_default_card_is_refused_while_something_is_billed(app, wallet):  # noqa: F811
     from billing.services import store
     from billing.services.payment_methods import PaymentMethodError, remove
 
     payer = _payer()
-    store.create_billing_account(payer.id, "pm_old")
-    wallet["methods"] = [_card("pm_old")]
+    account = store.create_billing_account(payer.id, "pm_old")
+    store.add_card_to_group(account.id, "pm_spare")
+    wallet["methods"] = [_card("pm_old"), _card("pm_spare")]
+    wallet["default"] = "pm_old"
+    wallet["bills_forward"] = True
 
     with pytest.raises(PaymentMethodError) as caught:
         remove(payer.id, "pm_old")
 
     assert caught.value.status == 409
+    assert caught.value.message == (
+        "This is your default card. Make another card your default first, then remove it."
+    )
     assert wallet["detached"] == []
 
 
-def test_onboarding_with_an_account_replaces_its_card(client, app, wallet, retries, monkeypatch):  # noqa: F811
+def test_the_default_card_is_refused_beside_a_spare_even_when_nothing_is_billed(
+    app, wallet  # noqa: F811
+):
+    """Set another default first (the user, 2026-12-14): a default with spares never goes, and
+    nothing is promoted in its place."""
+    from billing.services import store
+    from billing.services.payment_methods import PaymentMethodError, remove
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    store.add_card_to_group(account.id, "pm_spare")
+    wallet["methods"] = [_card("pm_old"), _card("pm_spare")]
+    wallet["default"] = "pm_old"
+
+    with pytest.raises(PaymentMethodError) as caught:
+        remove(payer.id, "pm_old")
+
+    assert caught.value.status == 409
+    assert caught.value.message == (
+        "This is your default card. Make another card your default first, then remove it."
+    )
+    assert wallet["detached"] == []
+    assert store.billing_group(account.id).stripe_payment_method_id == "pm_old"
+
+
+def test_the_only_card_can_go_when_nothing_is_billed(app, wallet):  # noqa: F811
+    from billing.services import store
+    from billing.services.payment_methods import remove
+
+    payer = _payer()
+    store.create_billing_account(payer.id, "pm_old")
+    wallet["methods"] = [_card("pm_old")]
+    wallet["default"] = "pm_old"
+
+    remove(payer.id, "pm_old")
+
+    assert wallet["detached"] == ["pm_old"]
+
+
+# --- changing a card's details ("Change card" on the Billing page) ----------------------
+
+
+def _update(payer, pm_id, **kwargs):
+    from billing.services import payment_methods
+
+    return payment_methods.update(payer.id, pm_id, exp_month=1, exp_year=2031, **kwargs)
+
+
+def test_updating_the_default_while_past_due_charges_the_amount_due(app, wallet, retries, owned):  # noqa: F811
+    from billing.services import store
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    store.begin_group_dunning(account.id, datetime_now())
+    wallet["methods"] = [_card("pm_old")]
+
+    answer = _update(payer, "pm_old", charge_due=True)
+
+    assert wallet["updated"] == [("pm_old", {"exp_month": 1, "exp_year": 2031})]
+    assert retries == [(str(payer.id), str(account.id))]
+    assert answer["retry"]["status"] == "paid"
+
+
+def test_updating_without_the_confirm_charges_nothing(app, wallet, retries, owned):  # noqa: F811
+    from billing.services import store
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    store.begin_group_dunning(account.id, datetime_now())
+    wallet["methods"] = [_card("pm_old")]
+
+    answer = _update(payer, "pm_old")
+
+    assert retries == []
+    assert answer["retry"] is None
+
+
+def test_updating_a_spare_card_charges_nothing(app, wallet, retries, owned):  # noqa: F811
+    from billing.services import store
+
+    payer = _payer()
+    account = store.create_billing_account(payer.id, "pm_old")
+    store.add_card_to_group(account.id, "pm_spare")
+    store.begin_group_dunning(account.id, datetime_now())
+    wallet["methods"] = [_card("pm_old"), _card("pm_spare")]
+
+    answer = _update(payer, "pm_spare", charge_due=True)
+
+    assert retries == []
+    assert answer["retry"] is None
+
+
+def test_updating_the_default_with_nothing_owed_charges_nothing(app, wallet, retries, owned):  # noqa: F811
+    from billing.services import store
+
+    payer = _payer()
+    store.create_billing_account(payer.id, "pm_old")
+    wallet["methods"] = [_card("pm_old")]
+
+    answer = _update(payer, "pm_old", charge_due=True)
+
+    assert retries == []
+    assert answer["retry"] is None
+
+
+# --- onboarding ------------------------------------------------------------------------
+
+
+def test_onboarding_with_an_account_makes_the_card_the_default(
+    client, app, wallet, retries, monkeypatch  # noqa: F811
+):
+    """Onboarding's "Change card": the card is saved AND made the default for every entity;
+    the old one stays saved."""
     from billing.services import payment_methods, store
     from billing.tests.api.conftest import bearer, post_json
 
@@ -205,8 +426,9 @@ def test_onboarding_with_an_account_replaces_its_card(client, app, wallet, retri
 
     assert res.status_code == 200
     assert res.json()["default_id"] == "pm_new"
-    assert _shelf(account.id) == {"pm_new": True}
-    assert wallet["detached"] == ["pm_old"]
+    assert _shelf(account.id) == {"pm_old": False, "pm_new": True}
+    assert wallet["default"] == "pm_new"
+    assert wallet["detached"] == []
 
 
 def test_bill_to_is_the_cardholder_name(app, wallet):  # noqa: F811

@@ -474,7 +474,7 @@
     },
     "/api/me/billing/payment-methods/update": {
       "post": {
-        "description": "Body: ``{payment_method, exp_month?, exp_year?, name?, address?}`` - only what Stripe\npermits to change on an existing method.",
+        "description": "Body: ``{payment_method, exp_month?, exp_year?, name?, address?, charge_due?}`` - only\nwhat Stripe permits to change on an existing method. ``charge_due`` (true only after the\npayer confirmed the amount due) charges a past-due account's amount due to its default\ncard once it is corrected; the answer's ``retry`` says how that went.",
         "operationId": "billing_api_me_my_payment_method_update",
         "parameters": [],
         "responses": {

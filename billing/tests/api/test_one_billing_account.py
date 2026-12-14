@@ -62,9 +62,12 @@ def test_a_first_confirm_still_opens_the_account(user):
     assert account.billing_company == "Acme Ltd"
 
 
-def test_a_second_confirm_puts_the_card_on_the_existing_account(user):
+def test_a_second_confirm_puts_the_card_on_the_existing_account(user, monkeypatch):
     from billing.services import payment_methods as pm
     from billing.services import store
+
+    # pm_first is still held at Stripe and has not expired (no Stripe behind this test).
+    monkeypatch.setattr(pm, "_charges_a_usable_card", lambda _uid, _account: True)
 
     first = store.create_billing_account(user.id, "pm_first", billing_company="Acme Ltd")
 
@@ -72,8 +75,8 @@ def test_a_second_confirm_puts_the_card_on_the_existing_account(user):
 
     assert account.id == first.id
     assert [a.id for a in _accounts(user)] == [first.id]
-    # One card per subscriber: the new card replaces the old one (test_one_card.py).
-    assert _cards(first.id) == {"pm_second": True}
+    # On the shelf, not charged: adding a card is not switching to it (test_one_card.py).
+    assert _cards(first.id) == {"pm_first": True, "pm_second": False}
     # The new company/email do not rename the one account.
     account.refresh_from_db()
     assert (account.billing_company, account.billing_email) == ("Acme Ltd", None)
@@ -163,7 +166,8 @@ def test_onboarding_answers_the_existing_account(client, user, owned):
     assert res.json()["id"] == str(first.id)
     assert res.json()["billing_company"] == "Acme Ltd"
     assert [a.id for a in _accounts(user)] == [first.id]
-    assert _cards(first.id) == {"pm_second": True}
+    # Onboarding's "Change card" makes the card the default; the old one stays saved.
+    assert _cards(first.id) == {"pm_first": False, "pm_second": True}
 
 
 def test_with_multi_accounts_onboarding_opens_another(client, user, owned, multi):

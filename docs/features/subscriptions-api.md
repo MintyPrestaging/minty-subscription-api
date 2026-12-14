@@ -53,24 +53,46 @@ makes the three paths that could open a SECOND account reuse the payer's oldest 
 (`store.single_account_for`): a confirm naming no `billing_group_id` puts the card on that
 account's shelf (its company/email do not rename it); a card-keyed nomination onto a card no
 account charges makes that card the account's charged card; onboarding's `POST
-/billing/accounts` answers the existing account with the card on its shelf. A payer's first
+/billing/accounts` answers the existing account with the card on it, made its default (below). A payer's first
 account still opens on each path. minty-web and minty-onboarding-web carry the same switch
 (`lib/billingAccountRule.ts`, `lib/billing.ts`): payers see only their oldest account and are
 never offered another. Turning all three on restores the multi-account behaviour.
 
-**AND ONE CARD (owner, 2026-12-12, same switch).** The account charges one card for every
-company on it, and a card the payer confirms REPLACES it (`payment_methods._make_the_one_card`,
-run by every confirm through `_account_for_confirm` and by onboarding's `POST
-/billing/accounts`): it becomes the account's charged card and the Stripe customer's default,
-every other card of the payer is DETACHED at Stripe and taken off the shelf
-(`store.drop_other_cards`; a card another of the payer's accounts still renews companies on is
-kept and logged), and an account that is past due - in dunning, or its companies held past due
-in a silent grace (`store.group_is_past_due`) - has its unpaid invoice charged to the new card
-at once (`dunning.retry_now(group_id=...)`); `confirm` answers that charge as **`retry`** (null
-when nothing was owed). `POST /billing/payment-methods/remove` is refused 409 ("Change the card
-instead"). One account and one card already mean one renewal invoice per billing date for all
-the payer's companies, one dunning episode that puts all of them past due together, and a
-transfer blocked while the subscriber is in dunning (`store.payer_is_dunning`).
+**AND ONE DEFAULT CARD, ANY NUMBER OF SAVED CARDS (Rebecca, 2026-12-12; corrected 2026-12-14,
+same switch).** No card per entity: every company on the account is charged to its DEFAULT card,
+and the payer may keep as many saved cards as they like. (b98d418 read the decision as "one saved
+card" and detached every other card; that is undone.) `payment_methods.make_default` is the one
+switch: the account's charged card (both halves of the pair) and the Stripe customer's default
+move to the card, and with `charge_due` an account that is past due - in dunning, or its
+companies held past due in a silent grace (`store.group_is_past_due`) - has the TOTAL amount due
+charged to it at once (`dunning.settle_account`: every unpaid invoice of the account, oldest
+first, the current period's last through `retry_now`; stops at the first decline; the figure is
+08-B's `failed_bill`, which minty-web asks the payer to confirm first). It runs from:
+
+- `POST /billing/accounts/default-card` (08-B "Set as default", 08-N): answers the
+  accounts plus **`retry`** (null when nothing was charged);
+- a confirm (`_account_for_confirm`) only when the account has no card it can charge (none held
+  at Stripe, or the default has expired) - otherwise the card is SAVED beside the others, not
+  made the default (`confirm` still answers `retry`);
+- onboarding's `POST /billing/accounts` for a payer who already has an account (onboarding offers
+  "Add card" only to a payer with no card now - the user, 2026-12-14 - so this is a guard): the
+  card is saved and made the default.
+
+Cards are managed on minty-web's Billing page only (the user, 2026-12-14); everywhere else shows
+the default card read only. Its "Change card" corrects a card's details, `POST
+/billing/payment-methods/update`: with **`charge_due: true`** (sent only after the payer confirmed
+the amount due) on the account's DEFAULT card while the account is past due, the total amount
+due is charged to it at once (`dunning.settle_account`), and the answer adds **`retry`**.
+
+Nothing is detached when a card is added or made the default. `POST
+/billing/payment-methods/remove` finds the payer's one account itself: a saved card goes freely;
+the DEFAULT is refused 409 "This is your default card. Make another card your default first,
+then remove it." while the payer has any other saved card (they make that one the default first;
+nothing is promoted for them), and as their only card while anything is billed
+(`_bills_forward`, `_companies_billing_on`); otherwise the account is left with none (08-H). One account and one default card mean one renewal invoice
+per billing date for all the payer's companies, one dunning episode that puts all of them past
+due together, and a transfer blocked while the subscriber is in dunning
+(`store.payer_is_dunning`).
 
 **AND NO "BILLING ACCOUNT" IN WHAT THE PAYER READS (the user, 2026-12-14, same switch).**
 `GET /api/me/billing/accounts` (`portal.build_billing_accounts`) returns the payer's OLDEST
@@ -228,11 +250,11 @@ anything is written or attached). Stored rows are not rewritten.
 | POST | `/billing/payment-methods/confirm` | `my_payment_method_confirm_api` | save the confirmed card INTO A BILLING ACCOUNT, optionally as default. Body `{setup_intent, make_default?, billing_group_id?, billing_email?, billing_company?}`: `billing_group_id` puts the card on one of my accounts (08-B "Add payment method"; someone else's is 404 "That billing account couldn't be found."); `billing_company` + `billing_email` OPEN one ("New billing account") and both are then required (one alone is 422 in the form's own words). **Naming neither is 422 "Choose a billing account for this card."** (2026-10-01; the old "save the card and nothing else" path is gone). Every check runs before anything is attached or created at Stripe (`payment_methods.confirm_into_account`, shared with the onboarding twin; `confirm_setup` itself refuses an account-less confirm first thing too). Answers the wallet plus `account`. A retry after a lost answer re-answers the account it opened rather than opening a second on the same card |
 | POST | `/billing/payment-methods/default` | `my_payment_method_default_api` | change the default |
 | GET / POST | `/billing/entity-payment-method` | `my_entity_payment_method_api` | which card a company is billed to; nominate one. **An expired card cannot be chosen (owner, 2026-12-03):** `payment_methods.card_has_expired` (past the end of its expiry month - the views' `expired` rule) refuses 409 "That card has expired. Choose another card, or add a new one." (`CARD_EXPIRED`) here, on `/billing/payment-methods/default`, `/billing/accounts/default-card`, on every module action's `payment_method` and onboarding's `/billing/authorize` (all `set_for_entity`), and a handover accepted onto an account whose card has expired is refused with the `move` sentence. **Nor a card issued in, or billed to, a country Minty is not offered in** (the user, 2026-12-09: `country_info.is_active` false - the EU, the EEA, the UK and their territories, Switzerland; `payment_methods.card_country_unavailable` reads `card.country` and the billing address): 409 "Minty can't take cards issued in, or billed to, the EU, the UK or Switzerland." (`CARD_COUNTRY_UNAVAILABLE`) at every place the expired check stands, and `confirm_setup` detaches such a card and opens no account. `start_setup` (the setup intent) answers `countries`, the active codes in display order, which both card forms give Stripe's address as `allowedCountries` A Stripe test card that declines as `expired_card` with a FUTURE date (4000 0000 0000 0069) is not caught by this - only the bank can say so |
-| POST | `/billing/payment-methods/update` | `my_payment_method_update_api` | expiry, name, address |
-| POST | `/billing/payment-methods/remove` | `my_payment_method_remove_api` | detach a card. **Refused 409 while one card per subscriber holds (2026-12-12)** - the card is changed instead. **`account?`** (2026-09-25) — the billing account whose page asked: its own charged card is refused in its words, and when the card is the Stripe customer's default it is handed to that account's card instead of refused (08-B has no button for the customer default) |
+| POST | `/billing/payment-methods/update` | `my_payment_method_update_api` | expiry, name, address. **`charge_due?`** (2026-12-14, one default card per subscriber): on the account's default card while past due, the amount due is charged to it once corrected; the answer adds **`retry`** (null when nothing was charged) |
+| POST | `/billing/payment-methods/remove` | `my_payment_method_remove_api` | detach a card. **One default card per subscriber (2026-12-14):** the payer's one account is found without `account`; a saved card goes; the default is refused 409 beside another saved card, and as the only card while anything is billed (see "ONE DEFAULT CARD"). **`account?`** (2026-09-25) — the billing account whose page asked: its own charged card is refused in its words, and when the card is the Stripe customer's default it is handed to that account's card instead of refused (08-B has no button for the customer default) |
 | GET | `/billing/accounts` | — (**new**) | my billing accounts, oldest first (the first is the one 08-A shows by default): each with `name` (the company it bills under, else me), `billing_company` / `billing_email` raw, **`bill_to_name`** (2026-12-12, the name "Bill to" prints: the charged card's cardholder, else my name, else my email - never the account's label), **`bill_to_email`** (2026-09-30, what 08-B's "Bill to" prints: `store.account_email` — the billing email, else the business email every company on it shares — else my email; the money emails and the invoice PDF use the same rule), `card` (the one it CHARGES, null when Stripe no longer holds it), `cards` (its shelf, `is_default` = THIS account's card), `address` (the charged card's Stripe billing address — accounts hold none), `companies` (`entity_id`, `entity_name`, `past_due`), `in_dunning`, `past_due`, and **`next_bill`** (2026-09-25, 08-B's "Amount (estimated)": `{amount, amount_minor, currency}` or null - what its next renewal will charge, priced by the renewal runner's own `build_renewal` for the period starting on the next billing date, with the trials that will have converted by then; `portal.next_bill_for_account`), and **`failed_bill`** (2026-12-12, what 08-K shows beside "Due Immediately" instead of the estimate: `{amount, amount_minor, currency}` or null - the account's declined invoices, `FAILED_INVOICE_STATUSES` open + uncollectible, added up, attributed as the invoice list does (`invoice_account_id`: one from before accounts is the oldest's); one query per payer, `portal.failed_bills_by_account`; two currencies on one account log an error and give no figure); plus the payer, ONE `next_billing` / `next_billing_iso` (every account renews on the payer's anchor), the flat wallet, and `countries` and **`publishable_key`** only with `?countries=1` (08-C, whose address form is Stripe's own `AddressElement`: the registry's ACTIVE countries limit its list (2026-12-09), the key mounts it - null where this environment has no Stripe) |
 | POST | `/billing/accounts/update` | — (**new**) | `{account, billing_company?, billing_email?, address?, cardholder?}` — 08-C. Validated first (company not blank, email shaped and English only, each at most 255 characters; address needs line 1 and a registered country - an inactive one is a 422 "Minty isn't available in that country yet." (2026-12-09); `cardholder` - the name Stripe's address form asks for with it - at most 255), then the address and cardholder to the charged card at Stripe in ONE `billing_details` write, then the name — Stripe first because it is the write that fails |
-| POST | `/billing/accounts/default-card` | — (**new**) | `{account, payment_method}` — the card the account CHARGES (08-B "Set as default", 08-N): both halves of the pair, and the Stripe customer default untouched. An expired card is refused 409 `CARD_EXPIRED` (2026-12-03) |
+| POST | `/billing/accounts/default-card` | — (**new**) | `{account, payment_method}` — the card the account CHARGES (08-B "Set as default", 08-N): both halves of the pair, and the Stripe customer default untouched. An expired card is refused 409 `CARD_EXPIRED` (2026-12-03). **One default card per subscriber (2026-12-14):** `payment_methods.make_default` - the Stripe default follows, a past-due account's total amount due is charged to the card at once (`dunning.settle_account`), and the answer adds **`retry`** (null when nothing was charged); a card not on the account is 404 "That card isn't one of your saved cards." |
 | POST | `/billing/accounts/move` | — (**new**) | `{entity, account}` — "Change billing account": the company moves to another of my accounts; nothing is charged and its paid days travel (`store.nominate_group_for_entity`, source `moved`). **Since 2026-09-29 also the FIRST placement** of a company on no account yet (a card-free trial; source `chosen`, `moved.from_account` null; asked with `establish_payer=True` since 2026-10-08, because such a company has no payer either - it only answers when the answer is "nobody", and still 404s when somebody else pays): Manage Subscriptions' confirm asks which account bills a change before applying it; no consent is written (the confirm's seam does that), nothing is charged, no days to carry. Refused (409): a PAST-DUE company (its debt, its retries and "Pay now" follow the account it is on), a target in dunning, a target whose card is gone, and **a target whose card has EXPIRED - even the account the company is already on** (2026-12-03, owner: "The card on <account> has expired. Add a new card to it, or choose another account."; staying used to answer `moved: null` and the charge that followed declined). Answers the accounts plus `moved` (null when it was already there) |
 
 **Live since step 3 slice A (2026-09-21)** — `billing/api/me.py`, each view the port of its Flask
@@ -1315,7 +1337,10 @@ It replaced Scenario 2-12 on 2026-09-28, and with them the hand-seeded Scenario 
 M66) and Scenario 14 (nothing started, now M11); `seed_past_due.py` and `seed_no_trial.py` are
 gone. Each company is named for its frame and the state it seeds, `"<frame> PC <state> · PR
 <state>"` (`_frame_name`; the design's company names were dropped 2026-12-11), and the run's tag
-is prefixed as usual ("Ang - M44 PC Active · PR Active"). `_check_scripts` refuses at import:
+is prefixed as usual ("Ang - M44 PC Active · PR Active"). The states read Not started, Trial,
+Trial expired, Active, Cancelling and **Past due**: Figma's 6 is SUSPENDED, but it seeds a declined
+renewal whose access stays on for the past-due window, and "Suspended" is the app's word for a
+module that has lost access (the user, 2026-12-14). `_check_scripts` refuses at import:
 - an unknown event kind, a code that doesn't fit its kind, or a future offset;
 - a name without its frame code, or a frame seeded twice;
 - any 05·A frame that is neither lived nor listed in `UNREACHABLE_05A`;

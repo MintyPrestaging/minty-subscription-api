@@ -749,8 +749,8 @@ def confirm_setup(
         "billing_company": account.billing_company,
         "default_id": account.stripe_payment_method_id,
     }
-    # The charge a past-due payer's change of card made (``_make_the_one_card``): None when
-    # nothing was owed, else ``dunning.retry_now``'s answer.
+    # The charge a past-due account's new default made (``make_default``): None when nothing
+    # was owed or the card was saved as a spare, else ``dunning.settle_account``'s answer.
     payload["retry"] = getattr(account, "retry", None)
     return payload
 
@@ -806,69 +806,62 @@ def confirm_into_account(
 def _account_for_confirm(
     user_id, payment_method, billing_group_id, billing_email, billing_company
 ):
-    """The billing account this confirmed card belongs to, and - one card per subscriber
-    (``store.MULTI_BILLING_ACCOUNTS`` off) - the card it now charges in place of the old one
-    (``_make_the_one_card``)."""
+    """The billing account this confirmed card belongs to.
+
+    ONE DEFAULT CARD, ANY NUMBER OF SAVED CARDS (Rebecca, 2026-12-12; corrected 2026-12-14;
+    ``store.MULTI_BILLING_ACCOUNTS`` off): the card is SAVED on the account beside the others -
+    adding is not switching, and nothing is detached - and becomes the default only when the
+    account has no card it can charge (none held at Stripe, or the default has expired), through
+    ``make_default`` - which charges a past-due account's amount due to it at once. Making a
+    saved card the default is the payer's own act (``billing_accounts.set_default_card``)."""
     account = _pick_account_for_confirm(
         user_id, payment_method, billing_group_id, billing_email, billing_company
     )
-    if sub_store.MULTI_BILLING_ACCOUNTS:
+    account.retry = None
+    if sub_store.MULTI_BILLING_ACCOUNTS or account.stripe_payment_method_id == payment_method:
         return account
-    return _make_the_one_card(user_id, account, payment_method)
+    if _charges_a_usable_card(user_id, account):
+        return account
+    return make_default(user_id, account, payment_method, charge_due=True)
 
 
-def _make_the_one_card(user_id, account, payment_method):
-    """ONE CARD PER SUBSCRIBER (owner, 2026-12-12): ``payment_method`` REPLACES the card.
+def _charges_a_usable_card(user_id, account) -> bool:
+    """Whether the account's default card is still one Stripe holds for the payer and has not
+    expired - the card every entity on it is charged to."""
+    current = account.stripe_payment_method_id
+    customer_id = sub_store.customer_id_for_user(user_id)
+    if not current or not customer_id:
+        return False
+    held = next((m for m in list_payment_methods(customer_id) if m.get("id") == current), None)
+    return held is not None and not card_has_expired(held)
 
-    In this order:
+
+def make_default(user_id, account, payment_method, *, charge_due: bool):
+    """Make ``payment_method`` the card every entity on the payer's account is charged to
+    (one default card per subscriber, Rebecca 2026-12-12).
 
     1. it becomes the account's charged card (both halves of the pair) and the Stripe
        customer's default - every company on the account renews on it from now;
-    2. every other card of the payer is DETACHED at Stripe and taken off the account's shelf,
-       so Minty can never charge it again. Spared: a card another of the payer's accounts
-       still renews companies on (a payer from before the rule, not merged yet) - detaching
-       it would fail every one of those renewals. A detach Stripe refuses RAISES: the switch
-       is already made, so the payer's retry finishes the job;
-    3. an account that is past due (``store.group_is_past_due``) has its unpaid invoice
-       charged to the new card at once (``dunning.retry_now``) - the owner's rule: changing
-       the card is how a past-due subscriber pays. Its outcome rides on ``account.retry``
-       (None when nothing was owed).
+    2. with ``charge_due``, an account that is past due (``store.group_is_past_due``) has the
+       total amount due charged to it at once (``dunning.settle_account``) - the payer
+       confirmed it on the page first. Its outcome rides on ``account.retry`` (None when
+       nothing was owed or nothing was asked).
+
+    No other card is touched: saved cards stay saved.
     """
     account = sub_store.set_group_default_card(account.id, payment_method)
     customer_id = sub_store.customer_id_for_user(user_id)
     if customer_id:
         set_customer_default_payment_method(customer_id, payment_method)
-        renewing_elsewhere = {
-            group.stripe_payment_method_id
-            for group in sub_store.billing_groups_for_payer(user_id)
-            if str(group.id) != str(account.id) and sub_store.entity_ids_in_group(group.id)
-        }
-        for method in list_payment_methods(customer_id):
-            old = method.get("id")
-            if not old or old == payment_method:
-                continue
-            if old in renewing_elsewhere:
-                logger.warning(
-                    "payment methods: payer {} changed card to {}; kept {}, which another "
-                    "of their accounts still renews companies on",
-                    user_id, payment_method, old,
-                )
-                continue
-            detach_payment_method(old)
-            logger.info(
-                "payment methods: payer {} changed card to {}; detached {}",
-                user_id, payment_method, old,
-            )
-    sub_store.drop_other_cards(account.id, keep=payment_method)
 
     account.retry = None
-    if sub_store.group_is_past_due(account):
+    if charge_due and sub_store.group_is_past_due(account):
         from billing.services import dunning
 
-        account.retry = dunning.retry_now(user_id, group_id=account.id)
+        account.retry = dunning.settle_account(user_id, account.id)
         logger.info(
-            "payment methods: payer {} changed card while past due; charged it: {}",
-            user_id, account.retry.get("status"),
+            "payment methods: payer {} made {} the default while past due; charged it: {}",
+            user_id, payment_method, account.retry.get("status"),
         )
     return account
 
@@ -912,9 +905,9 @@ def _pick_account_for_confirm(
         )
     single = sub_store.single_account_for(user_id)
     if single is not None:
-        # One account per payer: the card joins it (and, one card per subscriber, replaces
-        # its card - ``_account_for_confirm``); the company/email meant for a new account do
-        # not rename it.
+        # One account per payer: the card joins it, on the shelf (adding is not switching -
+        # ``_account_for_confirm``), and the company/email meant for a new account do not
+        # rename it.
         logger.info(
             "payment methods: payer {} has one account, {}; {} goes on it",
             user_id, single.id, payment_method,
@@ -1149,13 +1142,20 @@ def update(
     exp_year=None,
     name: str | None = None,
     address: dict | None = None,
+    charge_due: bool = False,
 ) -> dict:
-    """Correct a saved method's expiry or billing details. Returns the list.
+    """Correct a saved method's expiry or billing details. Returns the list, plus ``retry``.
 
     Deliberately NOT a way to change the card. Stripe does not allow a number, brand or
     CVC to be edited — a different card is a different PaymentMethod — so this covers the
     two things that legitimately change on the same plastic: a reissued expiry, and the
     name and address the issuer checks. Everything else is "Add payment method".
+
+    One default card per subscriber (``store.MULTI_BILLING_ACCOUNTS`` off, the user 2026-12-14):
+    correcting the DEFAULT card's details is "Change card" on the Billing page, and with
+    ``charge_due`` - the payer confirmed "the total amount due (HKD X) will be charged to this
+    card" - an account that is past due has it charged at once (``dunning.settle_account``).
+    ``retry`` is its outcome, None when nothing was owed or nothing was asked.
     """
     _customer_id, pm = _owned(user_id, payment_method_id)
 
@@ -1186,7 +1186,23 @@ def update(
         raise PaymentMethodError("There was nothing to change.", status=422)
 
     update_payment_method(payment_method_id, **payload)
-    return list_for_user(user_id)
+
+    retry = None
+    if charge_due and not sub_store.MULTI_BILLING_ACCOUNTS:
+        account = sub_store.single_account_for(user_id)
+        if (
+            account is not None
+            and account.stripe_payment_method_id == payment_method_id
+            and sub_store.group_is_past_due(account)
+        ):
+            from billing.services import dunning
+
+            retry = dunning.settle_account(user_id, account.id)
+            logger.info(
+                "payment methods: payer {} corrected their default {} while past due; charged "
+                "it: {}", user_id, payment_method_id, retry.get("status"),
+            )
+    return {**list_for_user(user_id), "retry": retry}
 
 
 #: The address keys Stripe knows. The billing account's address is the address of the card
@@ -1234,6 +1250,28 @@ def write_billing_address(
     update_payment_method(payment_method_id, billing_details=details)
 
 
+DEFAULT_CARD_IN_USE = (
+    "This is your default card. Make another card your default first, then remove it."
+)
+
+
+def _refuse_the_default(user_id, customer_id, payment_method_id) -> None:
+    """Removing the DEFAULT card (one default card per subscriber, the user 2026-12-14): never
+    while the payer has another saved card - they make that one the default first, nothing is
+    promoted for them - and, as their only card, only while nothing is billed (the account is
+    then left with no card, 08-H). Both refusals are ``DEFAULT_CARD_IN_USE``."""
+    others = any(
+        m.get("id") != payment_method_id
+        for m in (list_payment_methods(customer_id) if customer_id else [])
+    )
+    if (
+        others
+        or _bills_forward(user_id)
+        or _companies_billing_on(user_id, payment_method_id)
+    ):
+        raise PaymentMethodError(DEFAULT_CARD_IN_USE, status=409)
+
+
 def remove(user_id, payment_method_id: str, *, account_id=None) -> dict:
     """Detach a saved method. Returns the list.
 
@@ -1249,16 +1287,19 @@ def remove(user_id, payment_method_id: str, *, account_id=None) -> dict:
     (what a company with no nomination is put on at consent, what a handover nominates),
     so it is moved rather than left to Stripe to clear. Without ``account_id`` nothing
     here has changed.
+
+    One default card per subscriber (``store.MULTI_BILLING_ACCOUNTS`` off, 2026-12-14): the
+    payer's one account is used whether named or not, a SAVED card goes freely, and the
+    DEFAULT goes only as the payer's only card while nothing is billed (``_refuse_the_default``).
     """
-    if not sub_store.MULTI_BILLING_ACCOUNTS:
-        # One card per subscriber: it is changed, never removed (the page offers "Change
-        # card"); the old one is detached then (``_make_the_one_card``).
-        raise PaymentMethodError(
-            "Your card can't be removed. Change the card instead.", status=409
-        )
     customer_id, pm = _owned(user_id, payment_method_id)
     account = account_of(user_id, account_id) if account_id else None
-    if account is not None and account.stripe_payment_method_id == payment_method_id:
+    if not sub_store.MULTI_BILLING_ACCOUNTS:
+        # One default card per subscriber: the payer's one account, named or not.
+        account = account or sub_store.single_account_for(user_id)
+        if account is not None and account.stripe_payment_method_id == payment_method_id:
+            _refuse_the_default(user_id, customer_id, payment_method_id)
+    elif account is not None and account.stripe_payment_method_id == payment_method_id:
         raise PaymentMethodError(
             "That's this billing account's default card. Make another card its default "
             "first, then remove it.",

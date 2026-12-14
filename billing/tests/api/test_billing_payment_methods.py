@@ -62,7 +62,6 @@ def test_a_refusal_reaches_the_page_with_its_reason(client, user, wallet):  # no
     assert "default" in response.json()["error"]
 
 
-@pytest.mark.usefixtures("multi_accounts")
 def test_a_card_companies_are_billed_to_cannot_be_removed(client, user, wallet):  # noqa: F811
     """The refusal that costs real money if it is missing.
 

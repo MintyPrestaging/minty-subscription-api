@@ -955,18 +955,6 @@ def _promote(group_id, row: BillingAccountPaymentMethod) -> None:
     group.save(update_fields=["stripe_payment_method_id"])
 
 
-def drop_other_cards(group_id, keep) -> int:
-    """Take every card but ``keep`` off this account's shelf (one card per subscriber,
-    ``payment_methods._make_the_one_card``). ``keep`` is the account's charged card, so the
-    pair stays whole. Returns the rows removed."""
-    removed, _ = (
-        BillingAccountPaymentMethod.objects.filter(billing_group_id=str(group_id))
-        .exclude(stripe_payment_method_id=str(keep))
-        .delete()
-    )
-    return removed
-
-
 def group_is_past_due(group: PayerBillingGroup) -> bool:
     """This account owes: in dunning, or its companies held past due without a stamp (the
     silent grace, ``hold_group_grace``)."""

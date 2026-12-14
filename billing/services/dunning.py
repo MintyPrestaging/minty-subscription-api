@@ -904,6 +904,103 @@ def retry_now(user_id, entity_id=None, *, group_id=None, expect_invoice=None) ->
             "invoice": invoice_id, "reason": charged.reason, **refreshed}
 
 
+def settle_account(user_id, group_id) -> dict:
+    """Charge the TOTAL amount due on one billing account to its card, oldest invoice first
+    (the user, 2026-12-14): what making a card the default does when the account is past
+    due, after the payer confirmed "the total amount due (HKD X) will be charged to this
+    card" - X being 08-B's ``failed_bill``, every unpaid invoice of the account.
+
+    ``retry_now`` with one difference: the unpaid invoices that are NOT the one it would
+    pick (older renewals, earlier mid-period charges) are charged first, oldest first,
+    instead of being left to the scheduled run - the payer agreed to the total, not to the
+    current period alone. Then ``retry_now`` charges the current one and recovers the
+    account. The run stops at the first decline; what was paid stays paid
+    (``settled`` lists it).
+
+    Every guard is ``retry_now``'s own: ``_retry_context`` (the give-up deadline, nothing
+    owed), the no-card check, and the attempt budget - the older invoices together spend
+    ONE attempt, ``retry_now`` its own.
+
+    Returns ``retry_now``'s shape plus ``settled``, the invoices this call paid.
+    """
+    from billing.services import store
+    from billing.services._log import logger
+    from billing.services.stripe_client import customer_default_payment_method
+
+    ctx, refusal = _retry_context(user_id, None, group_id=group_id)
+    if refusal is not None:
+        return {**refusal, "settled": []}
+    account = ctx["account"]
+    group = ctx["group"]
+    started = ctx["started"]
+    attempts = ctx["attempts"]
+    invoices = ctx["invoices"]
+
+    target = _manual_target(invoices, _current_period_key(account, group))
+    older = [i for i in invoices if target is None or i["id"] != target["id"]]
+    settled: list[str] = []
+    if older:
+        if not customer_default_payment_method(account.stripe_customer_id):
+            return {"status": "no_card", "attempts": attempts,
+                    "invoice": older[0]["id"], "reason": None, "settled": []}
+        attempts = store.record_group_dunning_attempt(group.id)
+        for invoice in older:
+            charged = _charge(group, invoice)
+            invoice_id = charged.invoice["id"]
+            logger.info(
+                "dunning: settling account {} for payer {}: older invoice {} -> {}",
+                group.id, user_id, invoice_id,
+                "paid" if charged.paid else "not collectable" if charged.stuck
+                else "processor unavailable" if charged.unavailable else "failed",
+            )
+            if charged.unavailable:
+                if not settled:
+                    attempts = store.refund_group_dunning_attempt(group.id)
+                return {"status": "unavailable", "attempts": attempts,
+                        "invoice": invoice_id, "reason": None, "settled": settled}
+            if charged.stuck:
+                return {"status": "not_collectable", "attempts": attempts,
+                        "invoice": invoice_id, "reason": None, "settled": settled}
+            if not charged.paid:
+                return {"status": "failed", "attempts": attempts,
+                        "invoice": invoice_id, "reason": charged.reason, "settled": settled}
+            settled.append(invoice_id)
+            try:
+                # A renewal for an earlier period advances ``paid_through`` one period, as
+                # the scheduled run's chained recovery does; any other invoice covers none.
+                _settle_period(account, group, charged.invoice)
+                _settle_handover(charged.invoice)
+            except Exception:
+                logger.exception(
+                    "dunning: invoice {} for payer {} was PAID settling the account, but "
+                    "recording it failed; the next pass settles it", invoice_id, user_id,
+                )
+
+    if target is None:
+        # Only older debt was owed, and it is paid: the account owes nothing now.
+        try:
+            if started is not None:
+                store.end_group_dunning(group.id, status="active")
+            else:
+                from billing.services import clock
+
+                store.release_group_grace(group.id, clock.now())
+        except Exception:
+            logger.exception(
+                "dunning: account {} of payer {} was settled, but ending collection failed; "
+                "the next pass ends it", group.id, user_id,
+            )
+        _restore_access(user_id)
+        return {"status": "paid", "attempts": attempts,
+                "invoice": settled[-1] if settled else None, "reason": None,
+                "settled": settled}
+
+    result = retry_now(user_id, group_id=group_id)
+    if result.get("status") == "paid" and result.get("invoice"):
+        settled.append(result["invoice"])
+    return {**result, "settled": settled}
+
+
 def _collect_one_group(group, now, offsets, window) -> dict[str, list]:
     """Run one dunning cycle for ONE card. Returns the outcomes it produced.
 

@@ -510,6 +510,7 @@ def test_the_failed_bill_is_what_the_accounts_declined_invoices_still_owe(
 # --- the card an account charges ----------------------------------------------------
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_switching_the_charged_card_moves_both_halves(app, wallet):  # noqa: F811
     """08-B's "Set as default": renewals read the account column, the page reads the
     shelf — both move, and the customer default does not."""

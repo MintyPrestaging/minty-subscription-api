@@ -40,6 +40,7 @@ from billing.services.payment_methods import (
     account_of,
     card_country_unavailable,
     card_has_expired,
+    make_default,
     write_billing_address,
 )
 
@@ -142,6 +143,11 @@ def set_default_card(user_id, account_id, payment_method_id) -> dict:
     The Stripe customer's default is left alone. It decides what card pickers offer first,
     which is a payer-wide question this page is not asking; ``payment_methods.remove`` hands
     it over when the card holding it is removed from an account's page.
+
+    ONE DEFAULT CARD PER SUBSCRIBER (``store.MULTI_BILLING_ACCOUNTS`` off, 2026-12-14): the
+    switch is ``payment_methods.make_default`` - the Stripe default follows too, and a
+    past-due account's total amount due is charged to the card at once. The answer carries
+    that charge as ``retry`` (null when nothing was charged).
     """
     _customer_id, pm = _owned(user_id, payment_method_id)
     account = account_of(user_id, account_id)
@@ -150,13 +156,20 @@ def set_default_card(user_id, account_id, payment_method_id) -> dict:
         raise PaymentMethodError(
             sub_store.say(
                 "That card isn't on this billing account.",
-                "That card isn't the one you're charged to.",
+                "That card isn't one of your saved cards.",
             ),
             status=404,
         )
+    retry = None
     if account.stripe_payment_method_id != payment_method_id:
-        sub_store.set_group_default_card(account.id, payment_method_id)
-    return _accounts(user_id)
+        if sub_store.MULTI_BILLING_ACCOUNTS:
+            sub_store.set_group_default_card(account.id, payment_method_id)
+        else:
+            # One default card per subscriber: every entity is charged to it, the Stripe
+            # default follows, and a past-due account's total amount due is charged to it
+            # at once - the page asked the payer to confirm that first.
+            retry = make_default(user_id, account, payment_method_id, charge_due=True).retry
+    return {**_accounts(user_id), "retry": retry}
 
 
 # --- the account's name, email and address (08-C) ----------------------------------------

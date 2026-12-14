@@ -562,8 +562,10 @@ def my_entity_payment_method_set(request):
 
 @me_router.post("/billing/payment-methods/update", summary="Edit a saved method's expiry or billing details")
 def my_payment_method_update(request):
-    """Body: ``{payment_method, exp_month?, exp_year?, name?, address?}`` - only what Stripe
-    permits to change on an existing method."""
+    """Body: ``{payment_method, exp_month?, exp_year?, name?, address?, charge_due?}`` - only
+    what Stripe permits to change on an existing method. ``charge_due`` (true only after the
+    payer confirmed the amount due) charges a past-due account's amount due to its default
+    card once it is corrected; the answer's ``retry`` says how that went."""
     from billing.services import payment_methods
 
     payload = body(request)
@@ -578,6 +580,7 @@ def my_payment_method_update(request):
             exp_year=payload.get("exp_year"),
             name=payload.get("name"),
             address=address if isinstance(address, dict) else None,
+            charge_due=payload.get("charge_due") is True,
         ),
     )
 
