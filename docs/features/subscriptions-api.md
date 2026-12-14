@@ -1071,9 +1071,9 @@ and minty-web is live (2026-09-30), so those links work.
   `for=<signed>` (`recipient_hint`: Django `signing`, salt `minty-email-recipient`, the shared
   `SECRET_KEY`).
 - The transfer emails sign `portal_url(..., for_user=recipient)` in `transfers._notify`.
-- accounts-api compares it with whoever is signed in. The same person goes on. Someone else is asked
-  "This email was sent to b@…. You're signed in as a@…" with Sign in as / Stay as. Nobody signed in
-  gets the sign-in page with the address filled in. Detail: minty-accounts-api
+- accounts-api compares it with whoever is signed in. The same person goes on. Someone else is signed
+  out first (no page asks, owner 2026-12-14). Then, as when nobody is signed in, the sign-in page
+  opens with the address filled in. Detail: minty-accounts-api
   `docs/features/authentication.md` §2.4.
 - The invitee of an invite + transfer has no account yet: their button is the invitation link,
   which names its own address.
