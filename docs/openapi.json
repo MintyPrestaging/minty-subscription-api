@@ -783,6 +783,37 @@
         ]
       }
     },
+    "/api/me/subscriptions/transfers/{transfer_id}/company": {
+      "get": {
+        "description": "The review screen's company (07-D): the same model as ``GET /entities/{id}/modules``,\nread THROUGH THE OFFER (re-test 2026-12-14). The module page is members-only and someone\ninvited with the transfer joins only by accepting it, so without this their review\nfailed before Accept could be pressed. Open offers to the caller only; anything else is\n404, the same as a missing one. Read-only: the caller is not the payer, so the model\noffers no action.",
+        "operationId": "billing_api_me_my_offered_company",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "SelfBearerAuth": []
+          }
+        ],
+        "summary": "The module page of a company offered to the caller",
+        "tags": [
+          "Payer portal"
+        ]
+      }
+    },
     "/api/onboarding/billing/accounts": {
       "get": {
         "description": "GET -> ``{accounts: [{id, billing_email, billing_company, default_id, cards[]}], …}``.\nPOST ``{payment_method, billing_email?, billing_company?}`` opens an account on a card the\npayer already holds (ownership proven first); it authorises nothing.",

@@ -49,9 +49,12 @@ FLASK_PORTAL_PATHS = {
 #: ``invoices/{invoice_id}/retry`` is 08-B's "Retry payment" on a failed invoice's row: Flask
 #: retried only from a company's module card. ``invoices/{invoice_id}/pdf`` is 08-B's
 #: "Invoice PDF", drawn as Figma 09-A: Flask linked Stripe's hosted page.
+#: ``subscriptions/transfers/{transfer_id}/company`` is the offered company's module page,
+#: read by the offer's recipient before they are a member (re-test 2026-12-14).
 ADDED_PORTAL_PATHS = {
     "/subscriptions/transfer/seen",
     "/subscriptions/transfer/invite",
+    "/subscriptions/transfers/{transfer_id}/company",
     "/billing/accounts",
     "/billing/accounts/update",
     "/billing/accounts/default-card",
@@ -109,8 +112,8 @@ def test_the_portal_carries_flasks_paths_less_invite_admin():
     # Every one of Flask's is still here, but invite-admin (replaced 2026-12-12, by the owner).
     assert FLASK_PORTAL_PATHS <= served
     assert "/subscriptions/invite-admin" not in served
-    # Flask's fifteen operations kept plus the nine added paths (one operation each).
-    assert len(ME_ROUTES) == 24
+    # Flask's fifteen operations kept plus the ten added paths (one operation each).
+    assert len(ME_ROUTES) == 25
     assert ("GET", "/billing/entity-payment-method") in ME_ROUTES
     assert ("POST", "/billing/entity-payment-method") in ME_ROUTES
 

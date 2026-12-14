@@ -628,3 +628,46 @@ def test_a_company_row_carries_when_it_was_created(client, user, entity, monkeyp
     assert row["entity_id"] == str(entity.id)
     assert row["created_at"] == entity.created_at.isoformat()
     assert row["settings_path"] == f"/entity/settings/module/{entity.id}"
+
+
+# --- The offered company's page (re-test 2026-12-14) --------------------------------------
+
+OFFERED = "/api/me/subscriptions/transfers/7a17ffe4-0000-4000-8000-00000000000a/company"
+
+
+def test_the_offered_company_needs_a_bearer(client):
+    assert client.get(OFFERED).status_code == 401
+
+
+def test_an_offer_that_is_not_the_callers_is_a_404(client, user, monkeypatch):
+    from billing.services import transfers
+
+    monkeypatch.setattr(transfers, "offered_entity", lambda _uid, _tid: None)
+
+    response = client.get(OFFERED, HTTP_ORIGIN=ORIGIN, **bearer(user))
+
+    assert response.status_code == 404
+    assert response.json() == {"error": "That handover isn't open any more."}
+
+
+def test_the_recipient_reads_the_company_without_being_a_member(client, user, entity, monkeypatch):
+    """The module page itself refuses a non-member; read through the offer it answers the
+    same model, with no action offered - the caller is not the payer."""
+    from minty_db.models import UserEntity
+
+    from billing.services import transfers
+
+    UserEntity.objects.filter(user_id=user.id, entity_id=entity.id).delete()
+    asked = []
+    monkeypatch.setattr(
+        transfers, "offered_entity", lambda uid, tid: asked.append((str(uid), tid)) or entity
+    )
+
+    response = client.get(OFFERED, HTTP_ORIGIN=ORIGIN, **bearer(user))
+
+    assert response.status_code == 200, response.content
+    page = response.json()
+    assert page["entity_id"] == str(entity.id)
+    assert page["can_manage_modules"] is False
+    assert asked == [(str(user.id), "7a17ffe4-0000-4000-8000-00000000000a")]
+    assert response["Access-Control-Allow-Origin"] == ORIGIN

@@ -217,6 +217,12 @@ def transfer_blockers(
 #: Blockers that make an offer permanently invalid rather than temporarily refused: the
 #: payer changed, or the nominee is no longer eligible. Everything else may clear on its
 #: own (a debt is settled, a trial converts), so the offer is left standing.
+# An invitation-backed offer opened by an account that does not own the invited address.
+WRONG_ADDRESS = (
+    "This transfer was sent to a different email address. "
+    "Sign in with the address it was sent to."
+)
+
 _FATAL_PREFIXES = (
     "Only the person currently being billed",
     "Only the entity's subscriber",
@@ -363,6 +369,27 @@ def claim_invited_offers(user_id) -> int:
         ).update(to_user_id=str(user_id))
         logger.info("transfer: user {} claimed invited handover {}", user_id, offer.id)
     return claimed
+
+
+def offered_entity(user_id, transfer_id):
+    """The company an OPEN offer hands to ``user_id``, or None (re-test 2026-12-14).
+
+    The recipient reviews the company's modules before accepting, and the module page is
+    members-only - an invitee is not a member until the accept makes them one. So the page is
+    read through the offer: open, and theirs (an invitation-backed offer is claimed here first,
+    as the inbox claims it). Anyone else - the payer included, who has the module page - gets
+    None, answered like a missing offer.
+    """
+    from minty_db.models import Entity
+
+    offer = store._by_pk(SubscriptionTransfer, transfer_id)
+    if offer is None or offer.status not in OPEN_STATUSES:
+        return None
+    if offer.to_user_id is None and claim_invited_offers(user_id):
+        offer.refresh_from_db()
+    if str(offer.to_user_id) != str(user_id):
+        return None
+    return store._by_pk(Entity, offer.entity_id)
 
 
 def incoming_transfers_payload(user_id) -> list[dict]:
@@ -740,6 +767,10 @@ def respond_to_transfer(
     if offer.to_user_id is None and claim_invited_offers(user_id):
         offer.refresh_from_db()
     if str(offer.to_user_id) != str(user_id):
+        if offer.to_user_id is None:
+            # Sent by invitation to an address this account does not own: say so plainly
+            # (the owner, 2026-12-14), as the email link does (accounts-api).
+            return False, WRONG_ADDRESS, None
         return False, "That handover was sent to someone else.", None
 
     now = clock.now()
@@ -941,10 +972,14 @@ def _accept(
     if not codes:
         # Nothing is charged, but a chosen account is still recorded: the trial converts
         # on it at term end, and dropping the choice silently would leave the company on
-        # no card.
-        if group is not None:
-            store.nominate_group_for_entity(entity_id, offer.to_user_id, group.id, "transfer")
-        return _finish()
+        # no card. ONE STEP OR NONE (the owner, 2026-12-14): the account, the declines, the
+        # membership and the payer change land together.
+        with transaction.atomic():
+            if group is not None:
+                store.nominate_group_for_entity(
+                    entity_id, offer.to_user_id, group.id, "transfer"
+                )
+            return _finish()
 
     # A CARD IS REQUIRED HERE AND NOWHERE EARLIER. The offer is allowed to reach someone
     # who has none — being asked is not being charged — so these two refusals are the only
@@ -968,9 +1003,9 @@ def _accept(
     # No account named and no nomination already in place is refused. The old fallback -
     # the Stripe customer's default card - is gone (the user's rule, 2026-10-01: a card is
     # only ever chosen through a billing account).
-    if group is not None:
-        store.nominate_group_for_entity(entity_id, offer.to_user_id, group.id, "transfer")
-    elif store.billing_group_for_entity(entity_id, offer.to_user_id) is None:
+    # (Nominated below, with the step that uses it: inside the deferred branch's transaction,
+    # or ahead of the charge on the charge-now path.)
+    if group is None and store.billing_group_for_entity(entity_id, offer.to_user_id) is None:
         return False, "Choose a billing account before taking over the billing.", None
 
     # NOTHING IS CHARGED FOR DAYS THAT HAVE NOT STARTED YET.
@@ -997,9 +1032,24 @@ def _accept(
     # card's ``paid_through`` is untouched, so ``due_renewals`` cannot reach this company
     # first, and the collection below is the only thing that will ever bill it.
     if at > now:
-        offer.collect_at = at
-        offer.save(update_fields=["collect_at"])
-        return _finish()
+        # One step or none, as above: a failure joining them or moving the payer must not
+        # leave the chosen account or a collection date behind on an offer still pending.
+        try:
+            with transaction.atomic():
+                if group is not None:
+                    store.nominate_group_for_entity(
+                        entity_id, offer.to_user_id, group.id, "transfer"
+                    )
+                offer.collect_at = at
+                offer.save(update_fields=["collect_at"])
+                return _finish()
+        except Exception:
+            offer.collect_at = None
+            raise
+
+    # The charge-now path: the account is nominated before the charge, which is journalled.
+    if group is not None:
+        store.nominate_group_for_entity(entity_id, offer.to_user_id, group.id, "transfer")
 
     # Otherwise the window has already begun — the outgoing payer's money ran out before
     # anybody got round to accepting — so these are days being used right now. There is

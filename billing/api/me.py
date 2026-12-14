@@ -48,6 +48,7 @@ ROUTES = (
     ("POST", "/subscriptions/transfer/seen"),
     ("POST", "/subscriptions/transfer/cancel"),
     ("GET", "/subscriptions/transfers"),
+    ("GET", "/subscriptions/transfers/{transfer_id}/company"),  # the offered company, read by its recipient
     ("GET", "/invoices"),
     ("GET", "/invoices/{invoice_id}/breakdown"),  # 08-B's "Billing Breakdown" (Flask had none)
     ("GET", "/invoices/{invoice_id}/pdf"),  # 08-B's "Invoice PDF", Figma 09-A (Flask had none)
@@ -283,6 +284,33 @@ def my_transfers(request):
         logger.exception("incoming transfers failed for user {}", uid)
         return error("Could not load those requests.", 500)
     return respond({"transfers": payload})
+
+
+@me_router.get(
+    "/subscriptions/transfers/{transfer_id}/company",
+    summary="The module page of a company offered to the caller",
+)
+def my_offered_company(request, transfer_id: str):
+    """The review screen's company (07-D): the same model as ``GET /entities/{id}/modules``,
+    read THROUGH THE OFFER (re-test 2026-12-14). The module page is members-only and someone
+    invited with the transfer joins only by accepting it, so without this their review
+    failed before Accept could be pressed. Open offers to the caller only; anything else is
+    404, the same as a missing one. Read-only: the caller is not the payer, so the model
+    offers no action."""
+    from billing.api.modules import _module_page
+    from billing.services import display, notify, transfers
+
+    uid = user_id(request)
+    try:
+        entity = transfers.offered_entity(uid, transfer_id)
+        if entity is None:
+            return error("That handover isn't open any more.", 404)
+        zone = notify.zone_named(entity.timezone)
+        with display.dated_in(zone):
+            return _module_page(entity, request.auth_user, str(entity.id), zone.zone)
+    except Exception:
+        logger.exception("offered company {} failed for user {}", transfer_id, uid)
+        return error("Could not load that company.", 500)
 
 
 # --- The invoices tab -----------------------------------------------------------------

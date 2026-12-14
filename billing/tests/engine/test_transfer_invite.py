@@ -226,7 +226,7 @@ def test_someone_else_cannot_take_an_invitees_offer(db_session, monkeypatch, inv
     assert transfers.incoming_transfers_payload(STRANGER) == []
     ok, msg, _ = transfers.respond_to_transfer(STRANGER, offer["id"], accept=True)
 
-    assert ok is False and "sent to someone else" in msg
+    assert ok is False and msg.startswith("This transfer was sent to a different email address")
 
 
 @pytest.mark.parametrize("how, invitation_status", [
@@ -266,3 +266,120 @@ def test_an_invitation_withdrawn_from_the_users_tab_ends_the_offer(
 
     assert ok is False and msg.startswith("That invitation was withdrawn")
     assert SubscriptionTransfer.objects.get(id=offer["id"]).status == "cancelled"
+
+
+# --- accepting as someone not yet in the entity (re-test 2026-12-14) ----------------------
+
+
+def _invitee_with_account(store, User, *, nominate):
+    """The invitee as accounts-api leaves them after signing up: an approved account with the
+    invited address, a billing account of their own, and NO membership of the entity."""
+    invitee = uuid.uuid4()
+    _user(User, invitee, INVITEE, True).save(force_insert=True)
+    group = store.create_billing_account(invitee, "pm_1")
+    if nominate:
+        store.nominate_group_for_entity(ENTITY, invitee, group.id, "chosen")
+    return invitee, group
+
+
+def test_the_invitee_reads_the_offered_companys_page_without_being_a_member(
+    db_session, monkeypatch, invite
+):
+    """The review screen draws the company's modules before the accept. The module page is
+    members-only, and the invitee is not one yet - the page is read THROUGH THE OFFER."""
+    from minty_db.models import User
+
+    transfers, _ = _wire(monkeypatch, db_session, admin=False, card=False)
+    _ok, _msg, offer = invite(INVITEE)
+    invitee = uuid.uuid4()
+    _user(User, invitee, INVITEE, True).save(force_insert=True)
+    _user(User, STRANGER, "someone.else@example.com", True).save(force_insert=True)
+
+    assert _role(invitee) is None
+    entity = transfers.offered_entity(invitee, offer["id"])
+    assert entity is not None and str(entity.id) == str(ENTITY)
+    assert transfers.offered_entity(STRANGER, offer["id"]) is None
+    assert transfers.offered_entity(OLD, offer["id"]) is None, "the payer has the module page"
+    assert transfers.offered_entity(invitee, str(uuid.uuid4())) is None
+
+    assert transfers.cancel_transfer(OLD, offer["id"])[0] is True
+    assert transfers.offered_entity(invitee, offer["id"]) is None, "a closed offer shows nothing"
+
+
+def test_the_invitee_accepts_a_paid_entity_choosing_their_billing_account(
+    db_session, monkeypatch, invite
+):
+    """The paid path the screen takes: no membership beforehand, the account chosen ON the
+    accept. They come out an approved admin AND the subscriber, the invitation accepted."""
+    from minty_db.models import Invitation, SubscriptionTransfer, User, UserEntity
+
+    from billing.services import store
+
+    transfers, calls = _wire(monkeypatch, db_session, admin=False, card=False)
+    _ok, _msg, offer = invite(INVITEE)
+    invitee, group = _invitee_with_account(store, User, nominate=False)
+
+    ok, msg, _ = transfers.respond_to_transfer(
+        invitee, offer["id"], accept=True, billing_group_id=str(group.id)
+    )
+
+    assert ok is True, msg
+    member = UserEntity.objects.get(entity_id=ENTITY, user_id=invitee)
+    assert member.role == "admin" and member.approved is True
+    assert [str(f[1]) for f in calls["flips"]] == [str(invitee)]
+    assert Invitation.objects.get(id=offer["invitation_id"]).status == "accepted"
+    assert SubscriptionTransfer.objects.get(id=offer["id"]).status == "accepted"
+    assert store.billing_group_for_entity(ENTITY, invitee) is not None
+
+
+def test_a_failed_accept_leaves_neither_the_membership_nor_the_handover(
+    db_session, monkeypatch, invite
+):
+    """One step or none (the owner, 2026-12-14): a failure while joining them takes the
+    payer change, the chosen account and the deferred collection down with it."""
+    from minty_db.models import Invitation, SubscriptionTransfer, User, UserEntity
+
+    from billing.services import store
+
+    transfers, _ = _wire(monkeypatch, db_session, admin=False, card=False)
+    _ok, _msg, offer = invite(INVITEE)
+    invitee, group = _invitee_with_account(store, User, nominate=False)
+    # The flip is a real write here, so a rollback can be seen undoing it.
+    monkeypatch.setattr(
+        store, "transfer_entity_payer",
+        lambda eid, new, **kw: SubscriptionTransfer.objects.filter(id=offer["id"]).update(
+            note="flipped"),
+    )
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("membership write failed")
+
+    monkeypatch.setattr(store, "make_admin_member", _boom)
+
+    with pytest.raises(RuntimeError):
+        transfers.respond_to_transfer(
+            invitee, offer["id"], accept=True, billing_group_id=str(group.id)
+        )
+
+    row = SubscriptionTransfer.objects.get(id=offer["id"])
+    assert row.status == "pending" and row.collect_at is None
+    assert row.note != "flipped", "the payer change rolled back"
+    assert not UserEntity.objects.filter(entity_id=ENTITY, user_id=invitee).exists()
+    assert store.billing_group_for_entity(ENTITY, invitee) is None
+    assert Invitation.objects.get(id=offer["invitation_id"]).status == "pending"
+
+
+def test_a_different_signed_in_address_is_told_plainly(db_session, monkeypatch, invite):
+    from minty_db.models import User
+
+    transfers, _ = _wire(monkeypatch, db_session)
+    _ok, _msg, offer = invite(INVITEE)
+    _user(User, STRANGER, "someone.else@example.com", True).save(force_insert=True)
+
+    ok, msg, _ = transfers.respond_to_transfer(STRANGER, offer["id"], accept=True)
+
+    assert ok is False
+    assert msg == (
+        "This transfer was sent to a different email address. "
+        "Sign in with the address it was sent to."
+    )
