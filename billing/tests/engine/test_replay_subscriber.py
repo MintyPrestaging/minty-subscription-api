@@ -148,3 +148,55 @@ def test_a_buy_records_the_bought_modules_own_consent():
 
     [row] = EntityBillingConsent.objects.filter(entity_id=str(entity.id), function_code__isnull=False)
     assert (row.function_code, row.action, row.amount) == (MODULE, "activate", 28000)
+
+
+@pytest.mark.parametrize(("named", "other"), [(MODULE, "PAYMENT_REQUEST"),
+                                             ("PAYMENT_REQUEST", MODULE)])
+def test_a_consent_naming_one_module_confirms_only_that_trial(monkeypatch, named, other):
+    # N22a / N22b (the user, 2026-12-14): two running trials, one confirmed. Per-module consent
+    # (2026-12-11) made it reachable; a consent event naming a module ticks only that trial.
+    from datetime import timedelta
+
+    from minty_db.models import EntityBillingConsent, User
+
+    from billing.services import clock, store
+
+    currency = seed_currency("HKD")
+    country = seed_country(currency)
+    payer = make_user("payer@test.com")
+    entity = make_entity(payer, currency=currency, country=country,
+                         modules=(MODULE, "PAYMENT_REQUEST"))
+    seed_module(MODULE, "Petty Cash")
+    seed_module("PAYMENT_REQUEST", "Payment Request")
+    seed_plan(MODULE, 28000, display_name="Petty Cash")
+    seed_plan("PAYMENT_REQUEST", 28000, display_name="Payment Request")
+    end = clock.now() + timedelta(days=14)
+    for code in (MODULE, "PAYMENT_REQUEST"):
+        store.upsert_module_row(entity.id, code, phase="trial", trial_end=end,
+                                app_access_until=end)
+    monkeypatch.setattr(
+        rs, "_pick_account",
+        lambda e, r: store.nominate_card_for_entity(e.id, r["user_id"], "pm_test", "chosen"),
+    )
+
+    rs._consent(_entity_row(entity.id), User.objects.get(id=str(payer.id)), _run(payer), named)
+
+    assert store.trial_confirmed(store.module_row(entity.id, named)) is True
+    assert store.trial_confirmed(store.module_row(entity.id, other)) is False
+    assert not EntityBillingConsent.objects.filter(
+        entity_id=str(entity.id), function_code=other, action="activate"
+    ).exists()
+
+
+def test_a_consent_naming_a_module_with_no_running_trial_is_refused(monkeypatch):
+    from minty_db.models import User
+
+    currency = seed_currency("HKD")
+    country = seed_country(currency)
+    payer = make_user("payer@test.com")
+    entity = make_entity(payer, currency=currency, country=country)
+    monkeypatch.setattr(rs, "_pick_account", lambda e, r: None)
+
+    with pytest.raises(RuntimeError, match="no running trial"):
+        rs._consent(_entity_row(entity.id), User.objects.get(id=str(payer.id)), _run(payer),
+                    MODULE)

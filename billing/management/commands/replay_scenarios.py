@@ -36,7 +36,7 @@ the payer comes from the command line (``--as`` / ``--tag`` / ``--payer-id``), a
 Three of the shapes carry the bulk of the work:
 
   the catalogue   Figma 05·A — one company per module-status combination the Subscription
-                  Summary draws (38 of its 48 frames; ``UNREACHABLE_05A`` says why the
+                  Summary draws (40 of its 48 frames; ``UNREACHABLE_05A`` says why the
                   other ten are not here), each named for its frame and its state
                   ("M44 PC Active · PR Active"). Seven and a half weeks, and faithful
                   for two to five days after the run: its suspended companies lapse then.
@@ -286,7 +286,7 @@ CARD_SPEC = "a card spec"          # checked by its token, see ``_check_script``
 ACCOUNT_NAME = "an account name"   # free text, 1-255 characters
 EVENT_CODES = {
     "trial": MODULES, "buy": MODULES, "cancel": MODULES, "uncancel": MODULES,
-    "consent": ("-",),
+    "consent": ("-", *MODULES),   # "-" ticks every running trial; a module, that trial only
     "card": CARD_SPEC, "nominate": CARD_SPEC, "recard": CARD_SPEC,
     "rename": ACCOUNT_NAME,
 }
@@ -301,7 +301,7 @@ EVENT_CODES = {
 # read against each other. Section 05·B (every tick / untick) needs no rows of its own: each
 # of its frames is one of these states after a click.
 #
-# 38 of the 48 frames are lived below. The other ten cannot be, and ``UNREACHABLE_05A`` says
+# 40 of the 48 frames are lived below. The other eight cannot be, and ``UNREACHABLE_05A`` says
 # why for each — leaving a frame out is a decision, recorded where the frames are.
 #
 # Every offset comes from the constants here, and the relations between them are
@@ -423,6 +423,14 @@ CATALOGUE = [
     ]),
     (_frame_name("N12b"),[("trial", PR, RUNNING), ("consent", "-", CONSENTED)]),
     (_frame_name("N21a"), [("trial", PC, RUNNING), ("consent", "-", CONSENTED)]),
+    # Two running trials, ONE confirmed (the user, 2026-12-14): the consent names its module,
+    # as the app's per-module tick does (2026-12-11). The other trial expires at its end.
+    (_frame_name("N22a"), [
+        ("trial", PC, RUNNING), ("trial", PR, RUNNING), ("consent", PC, CONSENTED),
+    ]),
+    (_frame_name("N22b"), [
+        ("trial", PC, RUNNING), ("trial", PR, RUNNING), ("consent", PR, CONSENTED),
+    ]),
     (_frame_name("N23a"), [
         ("trial", PR, LAPSED), ("trial", PC, RUNNING), ("consent", "-", CONSENTED),
     ]),
@@ -467,7 +475,7 @@ def _fails(script) -> bool:
 # payer fails with it - the Active ones read Suspended too. So the companies that go onto the
 # declining card are seeded for a payer of their own (``--run catalogue-failed``), and the
 # catalogue's own payer keeps the rest on the working card (``--run catalogue``). ``CATALOGUE``
-# stays the whole of 05·A, so every check against the design still sees all 38 frames.
+# stays the whole of 05·A, so every check against the design still sees all 40 frames.
 CATALOGUE_WORKING = [entry for entry in CATALOGUE if not _fails(entry[1])]
 CATALOGUE_FAILING = [entry for entry in CATALOGUE if _fails(entry[1])]
 
@@ -499,15 +507,10 @@ _STRANDED = (
     "working card (payment_methods.set_for_entity, which lacks move_company's past-due "
     "guard), a probable engine bug that strands the row past_due for good"
 )
-_TOGETHER = (
-    "reachable since 2026-12-11 (each trial is confirmed on its own, so one of two can be), "
-    "not yet lived"
-)
 UNREACHABLE_05A = {
     "M24": _CONFIRMED, "M42": _CONFIRMED, "M25": _CONFIRMED, "M52": _CONFIRMED,
     "M26": _CONFIRMED, "M62": _CONFIRMED,
     "M46": _STRANDED, "M64": _STRANDED,
-    "N22a": _TOGETHER, "N22b": _TOGETHER,
 }
 
 # Past due, then the subscriber chose to unsubscribe (the user, 2026-12-12): M66's story on the
@@ -1807,15 +1810,15 @@ def _make_companies(run: dict, currency_id) -> tuple[int, int]:
     return made, joined
 
 
-def _consent(entity, user, run: dict) -> None:
+def _consent(entity, user, run: dict, code: str = "-") -> None:
     """Confirm a trial's billing as the app does: the company on an account (the picker's
     move), then ``activate_entity_billing`` - payer, account and consent together. Recording
     consent alone (as before 2026-12-11) left the trial with no payer, and a trial with no
     payer EXPIRES at term end instead of converting.
 
     PER MODULE (the owner, 2026-12-11): the press names the trials ticked, and only those
-    continue. The event carries no code ("-"), so it ticks the company's running trials - every
-    script has one running trial at its consent."""
+    continue. A "-" ticks the company's running trials; a module code ticks that trial only
+    (N22a/N22b, 2026-12-14), and is refused when that module has no running trial."""
     from billing.services import clock, store
     from billing.services.checkout import _running_trial, activate_entity_billing
 
@@ -1825,6 +1828,10 @@ def _consent(entity, user, run: dict) -> None:
         for row in store.module_rows_for_entity(entity.id)
         if _running_trial(row, now)
     ]
+    if code != "-":
+        if code not in codes:
+            raise RuntimeError(f"consent names {code}, which has no running trial")
+        codes = [code]
     _pick_account(entity, run)
     activate_entity_billing(entity, user, codes=codes)
 
@@ -2185,7 +2192,7 @@ def replay(run: dict, dry: bool = False) -> None:
                         # fall back on at the charge.
                         # The account first, as the app asks for it: authorising billing
                         # for a company on no account is refused.
-                        _consent(entity, user, run)
+                        _consent(entity, user, run, code)
                         log.append(f"    consent billing authorised for {name[:32]}")
                     elif kind == "card":
                         pm = _set_card(run, code)

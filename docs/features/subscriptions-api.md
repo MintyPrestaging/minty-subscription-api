@@ -1310,6 +1310,7 @@ Verified 2026-10-07 against local `postgres` and the 2026-10-07 Supabase dump.
 | `CATALOGUE_WORKING` | `Digitalisation` | `ba5d3d6f-4a24-5036-8115-4d587b6d218c` | `digitalisation+catalogue@oliveandvinehk.com` | dev **and** Supabase `pettycashv3`, 29 companies (2026-12-12; 38 before the split) |
 | `CATALOGUE_FAILING` | `Failed` | `3bee8b26-5e7a-5c72-9b9b-aa6056b714e0` | `digitalisation+failed@oliveandvinehk.com` | dev **and** Supabase `pettycashv3`, 10 companies (9 frames + S55, 2026-12-14) |
 | `CATALOGUE_SUSPENDED` | `Suspended` | `2330666a-9920-55a2-9663-a1b886c8eee5` | `digitalisation+suspended@oliveandvinehk.com` | dev **and** Supabase `pettycashv3`, 9 companies (2026-12-14) |
+| `CATALOGUE_WORKING` | `Jayden` | `1aaa7a65-ccb2-57ec-a264-334224785b2f` | `jayden.kim+catalogue@oliveandvinehk.com` | dev **and** Supabase `pettycashv3`, 31 companies incl. N22a/N22b (2026-12-14) |
 | `SUSPENDED` | `Lucky` | `45e3d4e5-5d15-5cfd-a8e3-9d45dcc1290a` | `luckyjh0103@gmail.com` | dev **and** Supabase `pettycashv3`, 2 (2026-12-12) |
 | `CATALOGUE` | `Ang` | `88888888-9999-0000-1111-222222222222` | `angelika.tardaguela+catalogue@oliveandvinehk.com` | dev only, 38. On Supabase that address is a **different**, UI-made user (`1f619de1-…`) that never held a catalogue |
 | `LIFECYCLE` | `A3` | `a3a3a3a3-0000-1111-2222-333333333333` | `angelika.tardaguela+lifecycle@oliveandvinehk.com` | dev only, 4 |
@@ -1415,7 +1416,7 @@ card makes that card the payer's only account's card, and every company on the p
 it. So the catalogue is seeded in two halves: `--run catalogue` (`CATALOGUE_WORKING`, 29
 companies on the working card) and `--run catalogue-failed` (`CATALOGUE_FAILING`, the 9 that
 `nominate FAILING`: M16, M36, M56, M61, M63, M65, M66, N26a, N62b) for a second login.
-`CATALOGUE` stays the whole of 05·A, so every check against the design still sees all 38 frames.
+`CATALOGUE` stays the whole of 05·A, so every check against the design still sees all 40 frames (38 until N22a/N22b, 2026-12-14).
 Each half needs a buy at `ANCHOR_BUY` (its own anchor; `_check_scripts` refuses one without):
 M44 for the working half, M66 for the failing half.
 
@@ -1454,22 +1455,25 @@ refuses a rename that comes before its company's last move.
 | M56 / M65 | Northgate / Oakhaven | buy both BOUGHT; cancel one CANCELLED; nominate FAILING (the extension rides the declined invoice) |
 | M66 | Halcyon Labs | buy both ANCHOR_BUY (the failing half's anchor); nominate FAILING; rename that account **Failed** |
 | N12b / N21a | Rosewood / Silverbrook | trial RUNNING; consent CONSENTED |
+| N22a / N22b | — | trial both RUNNING; consent CONSENTED naming the one confirmed (PC / PR), so the other stays unconfirmed (the user, 2026-12-14) |
 | N23a / N32b | Vantage Point / Amberton | trial the other LAPSED; trial RUNNING; consent CONSENTED |
 | N24a / N42b | Westbay / Birchwood | buy the other BOUGHT; trial RUNNING (the buy's consent confirms it) |
 | N25a / N52b | Yardley / Cedarcroft | as N24a/N42b, then cancel the bought one CANCELLED |
 | N26a / N62b | Zephyr Lane / Dunmore | as N24a/N42b, then nominate FAILING |
 
 **Per-module consent in the replay (2026-12-12).** `_consent` ticks the company's running
-trials (`activate_entity_billing(entity, user, codes=...)`; the event carries no code, and every
-script has one running trial at its consent). A `buy` writes the bought module's own `activate`
+trials (`activate_entity_billing(entity, user, codes=...)`). A `consent` coded `-` ticks every
+running trial; one coded with a module (`PETTY_CASH` / `PAYMENT_REQUEST`, since 2026-12-14) ticks
+that trial only, and is refused when that module has no running trial - which is how N22a/N22b
+confirm one of two. A `buy` writes the bought module's own `activate`
 row (`_consent_to_bought`, what `confirm_modules_checkout` writes in the app), and confirms no
 sibling - so N24a/N25a/N26a/N42b/N52b/N62b carry their own `consent` event at CONSENTED.
 `--reset` and `--teardown` clear consent rows inside a transaction that sets
 `minty.consent_reset` (the table is append-only in the database since minty-db v0.29). M24, M42,
-M25, M52, M26, M62 and N22a/N22b are REACHABLE now (each trial is confirmed on its own) but not
-lived: `UNREACHABLE_05A` says so, and the counts are unchanged.
+M25, M52, M26, M62 are REACHABLE now (each trial is confirmed on its own) but not lived:
+`UNREACHABLE_05A` says so. N22a/N22b are lived since 2026-12-14 (40 of 48 frames).
 
-**The ten frames not lived.** Each is in `UNREACHABLE_05A` with its reason:
+**The eight frames not lived.** Each is in `UNREACHABLE_05A` with its reason:
 
 - **M24, M42, M25, M52, M26, M62.** Reachable since 2026-12-12, not yet lived: a trial beside a paid
   module stays unconfirmed until its own consent (per-module consent). The script is its N-twin
@@ -1482,8 +1486,6 @@ lived: `UNREACHABLE_05A` says so, and the counts are unchanged.
     chased.
   - The recipe, if it is ever wanted: buy; nominate FAILING at -8; nominate onto a working card at
     -2; buy the other module at -1.
-- **N22a, N22b.** Reachable since 2026-12-12, not yet lived: each trial is confirmed on its own, so
-  one of two can be.
 
 **Where it differs from the drawings, knowingly:**
 - Cards read Visa 4242 (`tok_visa`) instead of 4121.

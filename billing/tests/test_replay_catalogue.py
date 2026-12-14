@@ -22,7 +22,7 @@ def _without(frame: str) -> list:
 def test_every_05a_frame_is_either_lived_or_explained():
     lived = [name.split(" ", 1)[0] for name, _script in rs.CATALOGUE]
     assert len(rs.FRAMES_05A) == 48
-    assert len(lived) == len(set(lived)) == 38
+    assert len(lived) == len(set(lived)) == 40
     assert set(lived).isdisjoint(rs.UNREACHABLE_05A)
     assert set(lived) | set(rs.UNREACHABLE_05A) == set(rs.FRAMES_05A)
 
@@ -36,7 +36,7 @@ def test_the_real_catalogue_and_runs_pass_their_own_checks():
     [
         (("trail", rs.PC, rs.RUNNING), "unknown event kind"),
         (("trial", "BILL", rs.RUNNING), "takes"),
-        (("consent", rs.PC, rs.CONSENTED), "takes"),
+        (("consent", "BILL", rs.CONSENTED), "takes"),
         (("nominate", "a-card", rs.FAILING), "card spec"),
         (("buy", rs.PR, 3), "count back from 0"),
         (("rename", "  ", rs.FAILING), "1-255 characters"),
@@ -107,7 +107,7 @@ def test_the_catalogue_is_split_across_two_payers_by_the_declining_card():
     assert failing == {"M16", "M36", "M56", "M61", "M63", "M65", "M66", "N26a", "N62b"}
     assert working.isdisjoint(failing)
     assert working | failing == {name.split(" ", 1)[0] for name, _s in rs.CATALOGUE}
-    assert len(rs.CATALOGUE_WORKING) + len(rs.CATALOGUE_FAILING) == len(rs.CATALOGUE) == 38
+    assert len(rs.CATALOGUE_WORKING) + len(rs.CATALOGUE_FAILING) == len(rs.CATALOGUE) == 40
     assert not any(rs._declines(code) for _n, s in rs.CATALOGUE_WORKING for k, code, _w in s
                    if k in ("recard", "nominate"))
     assert rs.SCRIPTS["catalogue"]["scenarios"] is rs.CATALOGUE_WORKING
@@ -324,3 +324,20 @@ def test_the_daily_log_names_a_payer_dunning_gave_up_on(monkeypatch):
 
     assert f"    dunning gave up {str(payer)[:8]}" in log
     assert f"    dunning RECOVERED {str(payer)[:8]}" in log
+
+
+def test_n22_lives_one_confirmed_trial_beside_one_unconfirmed():
+    # The user, 2026-12-14: PC trial confirmed beside PR trial unconfirmed, and the mirror.
+    # Both trials run; the consent names the one confirmed. On the working payer.
+    scripts = dict(rs.CATALOGUE)
+    assert scripts["N22a PC Trial confirmed · PR Trial"] == [
+        ("trial", rs.PC, rs.RUNNING), ("trial", rs.PR, rs.RUNNING),
+        ("consent", rs.PC, rs.CONSENTED),
+    ]
+    assert scripts["N22b PC Trial · PR Trial confirmed"] == [
+        ("trial", rs.PC, rs.RUNNING), ("trial", rs.PR, rs.RUNNING),
+        ("consent", rs.PR, rs.CONSENTED),
+    ]
+    assert not {"N22a", "N22b"} & set(rs.UNREACHABLE_05A)
+    working = {name.split(" ", 1)[0] for name, _s in rs.CATALOGUE_WORKING}
+    assert {"N22a", "N22b"} <= working
