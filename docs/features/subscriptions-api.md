@@ -1289,7 +1289,8 @@ Verified 2026-10-07 against local `postgres` and the 2026-10-07 Supabase dump.
 | Script | Tag | Payer id | Login | Seeded |
 |---|---|---|---|---|
 | `CATALOGUE_WORKING` | `Digitalisation` | `ba5d3d6f-4a24-5036-8115-4d587b6d218c` | `digitalisation+catalogue@oliveandvinehk.com` | dev **and** Supabase `pettycashv3`, 29 companies (2026-12-12; 38 before the split) |
-| `CATALOGUE_FAILING` | `Failed` | `3bee8b26-5e7a-5c72-9b9b-aa6056b714e0` | `digitalisation+failed@oliveandvinehk.com` | dev **and** Supabase `pettycashv3`, 9 companies (2026-12-12) |
+| `CATALOGUE_FAILING` | `Failed` | `3bee8b26-5e7a-5c72-9b9b-aa6056b714e0` | `digitalisation+failed@oliveandvinehk.com` | dev **and** Supabase `pettycashv3`, 10 companies (9 frames + S55, 2026-12-14) |
+| `CATALOGUE_SUSPENDED` | `Suspended` | `2330666a-9920-55a2-9663-a1b886c8eee5` | `digitalisation+suspended@oliveandvinehk.com` | dev **and** Supabase `pettycashv3`, 9 companies (2026-12-14) |
 | `SUSPENDED` | `Lucky` | `45e3d4e5-5d15-5cfd-a8e3-9d45dcc1290a` | `luckyjh0103@gmail.com` | dev **and** Supabase `pettycashv3`, 2 (2026-12-12) |
 | `CATALOGUE` | `Ang` | `88888888-9999-0000-1111-222222222222` | `angelika.tardaguela+catalogue@oliveandvinehk.com` | dev only, 38. On Supabase that address is a **different**, UI-made user (`1f619de1-…`) that never held a catalogue |
 | `LIFECYCLE` | `A3` | `a3a3a3a3-0000-1111-2222-333333333333` | `angelika.tardaguela+lifecycle@oliveandvinehk.com` | dev only, 4 |
@@ -1399,6 +1400,14 @@ companies on the working card) and `--run catalogue-failed` (`CATALOGUE_FAILING`
 Each half needs a buy at `ANCHOR_BUY` (its own anchor; `_check_scripts` refuses one without):
 M44 for the working half, M66 for the failing half.
 
+**Three payers: past due, then suspended (the user, 2026-12-14).** `--run catalogue-failed` also
+seeds **S55**, so the failed login holds 10 companies, all still past due with access on.
+`--run catalogue-suspended` (`CATALOGUE_SUSPENDED`) replays the same 9 failing frames with every
+event moved `SUSPENDED_SHIFT` (-9) days earlier, so the past-due window has closed by the run's
+last day: the failing modules end as phase `cancelled` with no access (portal `ended`,
+"Suspended"), and their names read **Suspended** where the failed half reads **Past due**.
+`_check_scripts` refuses a shift that would leave the window open.
+
 **The billing accounts are named for what happens to them**: **Success** (the working half's)
 and **Failed** (the failing half's). Unnamed, an account reads as its payer
 (`portal.account_name`). The event is `rename` (the store write 08-C's "Save billing
@@ -1468,7 +1477,7 @@ lived: `UNREACHABLE_05A` says so, and the counts are unchanged.
 **Shelf life.** Two to five days. SUSPENDED lapses at R+7 (+2 to +5); trials end at +14 and
 turn red from +7; cancellations end at +15. Re-run to refresh:
 `--run catalogue --as <email> --tag <tag> --payer-id <uuid> --reset --teardown --setup --replay --report`,
-and the same with `--run catalogue-failed` for the failing half's login.
+and the same with `--run catalogue-failed` and `--run catalogue-suspended` for the other two logins.
 
 `replay()` refuses a payer that still holds an anchor (run `--reset`). `reset()` deletes the payer's
 nominations *by payer*: a company nominated onto one of its cards by hand once blocked the group

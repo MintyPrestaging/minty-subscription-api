@@ -334,16 +334,20 @@ FAILING_ACCOUNT = "Failed"
 # Each company is named for the state it seeds (the user, 2026-12-11): "M44 PC Active · PR
 # Active", built from the frame code so a name can never disagree with its frame. The code
 # still leads, so the list reads against Figma 05·A; the design's company names are dropped.
+# Figma's 6 is SUSPENDED, but what it seeds is PAST DUE: the renewal declined and access
+# stays on for the window. "Suspended" is the app's word for a module that has LOST access
+# (portal ``ended``), so a 6 says "Past due" (the user, 2026-12-14).
 _STATES = {
     "1": "Not started", "2": "Trial", "3": "Trial expired", "4": "Active",
-    "5": "Cancelling", "6": "Suspended",
+    "5": "Cancelling", "6": "Past due",
 }
 
 
-def _frame_name(frame: str) -> str:
+def _frame_name(frame: str, six: str = _STATES["6"]) -> str:
     """``"N23a"`` -> ``"N23a PC Trial confirmed · PR Trial expired"``. An N-frame's letter
-    says which trial is confirmed: a = Petty Cash's, b = Payment Request's."""
-    pc, pr = (_STATES[digit] for digit in frame[1:3])
+    says which trial is confirmed: a = Petty Cash's, b = Payment Request's. ``six`` is what a 6
+    reads: "Past due", or "Suspended" once the window has run out (``CATALOGUE_SUSPENDED``)."""
+    pc, pr = ({**_STATES, "6": six}[digit] for digit in frame[1:3])
     if frame.endswith("a"):
         pc = "Trial confirmed"
     elif frame.endswith("b"):
@@ -467,6 +471,18 @@ def _fails(script) -> bool:
 CATALOGUE_WORKING = [entry for entry in CATALOGUE if not _fails(entry[1])]
 CATALOGUE_FAILING = [entry for entry in CATALOGUE if _fails(entry[1])]
 
+# THREE PAYERS (the user, 2026-12-14): +catalogue the positive outcomes, +failed PAST DUE (the
+# renewal declined, access on for the window), +suspended NO MODULE ACCESS. Suspended is the
+# failing half's same story SUSPENDED_SHIFT days earlier: its renewal R falls -14..-11, so
+# R + 7 (the past-due window) passes inside the run and the past-due modules end. Running
+# trials still run (they end +5) and cancellations still have days left (+6).
+SUSPENDED_SHIFT = -9
+CATALOGUE_SUSPENDED = [
+    (_frame_name(name.split(" ", 1)[0], six="Suspended"),
+     [(kind, code, when + SUSPENDED_SHIFT) for kind, code, when in script])
+    for name, script in CATALOGUE_FAILING
+]
+
 FRAMES_05A =[f"M{pc}{pr}" for pc in range(1, 7) for pr in range(1, 7)] + [
     "N12b", "N21a", "N22a", "N22b", "N23a", "N24a", "N25a", "N26a",
     "N32b", "N42b", "N52b", "N62b",
@@ -494,6 +510,16 @@ UNREACHABLE_05A = {
     "N22a": _TOGETHER, "N22b": _TOGETHER,
 }
 
+# Past due, then the subscriber chose to unsubscribe (the user, 2026-12-12): M66's story on the
+# same failing card, then both modules cancelled after R declined them. The row reads
+# "Cancellation in progress" and the declined renewal is still owed. Seeded for Lucky and, since
+# 2026-12-14, on catalogue-failed's payer beside the other past-due frames.
+S55 = ("S55 PC + PR Past due, then cancelled", [
+    ("buy", PC, ANCHOR_BUY), ("buy", PR, ANCHOR_BUY),
+    ("nominate", FAILING_CARD, FAILING),
+    ("cancel", PC, CANCELLED_SUSPENDED), ("cancel", PR, CANCELLED_SUSPENDED),
+])
+
 # M66 on a payer of its own (2026-12-11): both modules suspended, for one tester. Bought at
 # BOUGHT, alone, its renewal would fall ~10 days after the run and it would come out ACTIVE.
 # So it buys at ANCHOR_BUY itself, as catalogue M66 now does: R lands inside the run, after
@@ -503,14 +529,7 @@ SUSPENDED = [
         ("buy", PC, ANCHOR_BUY), ("buy", PR, ANCHOR_BUY),
         ("nominate", FAILING_CARD, FAILING), ("rename", FAILING_ACCOUNT, FAILING),
     ]),
-    # Suspended, then the subscriber chose to unsubscribe (the user, 2026-12-12): M66's story
-    # on the same failing card, then both modules cancelled after R declined them. The row
-    # reads "Cancellation in progress" and the declined renewal is still owed.
-    ("S55 PC + PR Suspended, then cancelled", [
-        ("buy", PC, ANCHOR_BUY), ("buy", PR, ANCHOR_BUY),
-        ("nominate", FAILING_CARD, FAILING),
-        ("cancel", PC, CANCELLED_SUSPENDED), ("cancel", PR, CANCELLED_SUSPENDED),
-    ]),
+    S55,
 ]
 
 # Scenario 1 — four months, four companies, one account.
@@ -960,9 +979,14 @@ SCRIPTS = {
         "scenarios": CATALOGUE_WORKING,
     },
     "catalogue-failed": {
-        "label": "The 05·A catalogue's Suspended frames, on their own payer's declining card",
+        "label": "The 05·A catalogue's past-due frames and S55, on their own payer's declining card",
         "tag": "",
-        "scenarios": CATALOGUE_FAILING,
+        "scenarios": [*CATALOGUE_FAILING, S55],
+    },
+    "catalogue-suspended": {
+        "label": "The past-due frames played past the window - no module access - on a third payer",
+        "tag": "",
+        "scenarios": CATALOGUE_SUSPENDED,
     },
     "suspended": {
         "label": "M66 + S55 - both modules suspended (S55 then cancelled), on their own payer",
@@ -1158,6 +1182,10 @@ def _check_scripts() -> None:
         if not any(kind == "buy" and when == ANCHOR_BUY
                    for _name, script in half for kind, _code, when in script):
             raise SystemExit(f"{key}: no buy at ANCHOR_BUY, so its renewal misses the run")
+    # Suspended's renewal (at most 31 days after its anchor) plus the 7-day window must end
+    # before the last day, or its companies come out past due, not suspended.
+    if not ANCHOR_BUY + SUSPENDED_SHIFT + 31 + 7 < 0:
+        raise SystemExit("catalogue-suspended: the past-due window would still be open")
     # L2 is a card fixed AFTER Stripe gave up on the invoice and BEFORE dunning does: the
     # renewal plus nine retries are the ten declines, and the last retry is day 13 after it.
     last_retry = EDGE_RENEWAL_DAY + 13
@@ -1999,13 +2027,13 @@ def _daily_jobs(run: dict, today: datetime, log: list[str]) -> None:
                    else item.get("reason") or "not paid")
         log.append(f"    dunning retry -> {outcome}")
     for item in (result or {}).get("recovered", []):
-        log.append(f"    dunning RECOVERED {item.get('user_id', '')[:8]}")
+        log.append(f"    dunning RECOVERED {str(item.get('user_id') or '')[:8]}")
     # ``given_up``, as ``collect_due`` returns it. Reading "gave_up" printed nothing, ever:
     # a run that gave up showed its retries and then only "ACCESS revoked".
     for item in (result or {}).get("given_up", []):
         # Lower case on purpose: ``scripts/replay_diff.py`` normalises the payer prefix
         # of "dunning gave up <id>" to compare a clone against its original.
-        log.append(f"    dunning gave up {item.get('user_id', '')[:8]}")
+        log.append(f"    dunning gave up {str(item.get('user_id') or '')[:8]}")
 
     # LAST, and that is the whole point — see `cli/subscription_access.py`, which spells
     # out why: the sweep judges a paid module by the payer's `paid_through`, and

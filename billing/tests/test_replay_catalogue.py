@@ -111,7 +111,8 @@ def test_the_catalogue_is_split_across_two_payers_by_the_declining_card():
     assert not any(rs._declines(code) for _n, s in rs.CATALOGUE_WORKING for k, code, _w in s
                    if k in ("recard", "nominate"))
     assert rs.SCRIPTS["catalogue"]["scenarios"] is rs.CATALOGUE_WORKING
-    assert rs.SCRIPTS["catalogue-failed"]["scenarios"] is rs.CATALOGUE_FAILING
+    # The failed payer also seeds S55 (the user, 2026-12-14); the catalogue's frames are these.
+    assert rs.SCRIPTS["catalogue-failed"]["scenarios"] == [*rs.CATALOGUE_FAILING, rs.S55]
 
 
 @pytest.mark.parametrize("half", ["CATALOGUE_WORKING", "CATALOGUE_FAILING"])
@@ -259,15 +260,67 @@ def test_the_daily_jobs_see_this_runs_trials_that_have_no_payer(monkeypatch):
 
 def test_each_company_is_named_for_the_state_it_seeds():
     # Named "<frame> PC <state> · PR <state>" (the user, 2026-12-11), from the frame code, so a
-    # tester reads the state off the entity list; the frame code still leads, for Figma 05·A.
+    # tester reads the state off the entity list. State 6 seeds PAST DUE - the renewal declined,
+    # access still on for the window - so it says so; "Suspended" is the app's word for a module
+    # that has lost access (the user, 2026-12-14). The frame code still leads, for Figma 05·A.
     names = {name.split(" ", 1)[0]: name for name, _script in rs.CATALOGUE}
     assert names["M11"] == "M11 PC Not started · PR Not started"
     assert names["M44"] == "M44 PC Active · PR Active"
-    assert names["M16"] == "M16 PC Not started · PR Suspended"
+    assert names["M16"] == "M16 PC Not started · PR Past due"
     assert names["M35"] == "M35 PC Trial expired · PR Cancelling"
     assert names["N23a"] == "N23a PC Trial confirmed · PR Trial expired"
-    assert names["N62b"] == "N62b PC Suspended · PR Trial confirmed"
+    assert names["N62b"] == "N62b PC Past due · PR Trial confirmed"
     assert [name for name, _s in rs.SUSPENDED] == [
-        "M66 PC Suspended · PR Suspended", "S55 PC + PR Suspended, then cancelled",
+        "M66 PC Past due · PR Past due", "S55 PC + PR Past due, then cancelled",
     ]
     assert all(len(name) <= 60 for name in names.values())
+
+
+def test_the_suspended_payer_replays_the_failing_frames_past_the_window():
+    # Three payers (the user, 2026-12-14): +catalogue the positive outcomes, +failed past due,
+    # +suspended no module access. Suspended is the failing half SUSPENDED_SHIFT days earlier:
+    # the same story, so its declined renewal and the past-due window both end inside the run.
+    shape = rs.SCRIPTS["catalogue-suspended"]
+    assert shape["tag"] == ""
+    failing = {name.split(" ", 1)[0]: script for name, script in rs.CATALOGUE_FAILING}
+    suspended = {name.split(" ", 1)[0]: (name, script) for name, script in shape["scenarios"]}
+    assert set(suspended) == set(failing)
+    for frame, (name, script) in suspended.items():
+        assert script == [(k, c, w + rs.SUSPENDED_SHIFT) for k, c, w in failing[frame]]
+        assert "Past due" not in name
+    assert suspended["M66"][0] == "M66 PC Suspended · PR Suspended"
+    assert suspended["N26a"][0] == "N26a PC Trial confirmed · PR Suspended"
+    assert suspended["M56"][0] == "M56 PC Cancelling · PR Suspended"
+    # The latest renewal (31-day month) plus the window still lies before the last day.
+    assert rs.ANCHOR_BUY + rs.SUSPENDED_SHIFT + 31 + 7 < 0
+
+
+def test_the_failed_payer_also_seeds_s55():
+    names = [name for name, _script in rs.SCRIPTS["catalogue-failed"]["scenarios"]]
+    assert "S55 PC + PR Past due, then cancelled" in names
+    assert len(names) == len(rs.CATALOGUE_FAILING) + 1
+
+
+def test_the_daily_log_names_a_payer_dunning_gave_up_on(monkeypatch):
+    # Ids are uuid.UUID (minty-db v0.2): slicing one crashed the first run that played a
+    # past-due window out (catalogue-suspended, 2026-12-14) on its own log line.
+    import uuid
+    from datetime import UTC, datetime
+
+    from billing.services import access_sweep, checkout, dunning, renewals
+
+    payer = uuid.uuid4()
+    monkeypatch.setattr(rs, "_entities", lambda run: {})
+    monkeypatch.setattr(checkout, "notify_trials_ending", lambda **k: {})
+    monkeypatch.setattr(checkout, "convert_or_expire_due_trials", lambda *a, **k: {})
+    monkeypatch.setattr(renewals, "run_renewals", lambda *a, **k: {})
+    monkeypatch.setattr(access_sweep, "sweep_expired_module_access", lambda *a, **k: {})
+    monkeypatch.setattr(dunning, "collect_due", lambda *a, **k: {
+        "recovered": [{"user_id": payer}], "given_up": [{"user_id": payer}],
+    })
+    log: list[str] = []
+
+    rs._daily_jobs({"user_id": str(payer)}, datetime.now(UTC), log)
+
+    assert f"    dunning gave up {str(payer)[:8]}" in log
+    assert f"    dunning RECOVERED {str(payer)[:8]}" in log
