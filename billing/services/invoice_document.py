@@ -250,6 +250,7 @@ def _bill_to(user_id, invoice) -> tuple[str, tuple[str, ...], str]:
     email = sub_store.account_email(group) or payer.get("email") or ""
 
     address: tuple[str, ...] = ()
+    card = None
     card_id = getattr(group, "stripe_payment_method_id", None)
     if card_id:
         try:
@@ -265,4 +266,9 @@ def _bill_to(user_id, invoice) -> tuple[str, tuple[str, ...], str]:
         code = ((card or {}).get("address") or {}).get("country")
         names = portal._country_names({code}) if code else {}
         address = tuple(portal.address_lines(portal.card_address(card, names)))
+    if not sub_store.MULTI_BILLING_ACCOUNTS:
+        # One card per subscriber (owner, 2026-12-12): Bill to is the cardholder, else the
+        # payer, as 08-B's ``bill_to_name`` - never the account's own label ("Success").
+        holder = ((card or {}).get("cardholder") or "").strip()
+        name = holder or payer.get("name") or payer.get("email") or name
     return name, address, email

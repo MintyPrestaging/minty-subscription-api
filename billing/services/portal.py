@@ -39,7 +39,7 @@ from billing.services.constants import (
     PHASE_TRIAL,
 )
 from billing.services.entity_modules import MODULE_CODES
-from billing.services.store import _by_pk
+from billing.services.store import _by_pk, say
 
 # --- Status vocabulary -------------------------------------------------------
 #
@@ -988,12 +988,16 @@ def invite_and_transfer(user_id, entity_id, email: str, *, send) -> tuple[bool, 
 
     entity = _by_pk(Entity, entity_id) if entity_id else None
     if entity is None:
-        return False, "That entity isn't on your billing account.", None
+        return False, say(
+            "That entity isn't on your billing account.", "That entity isn't one you pay for."
+        ), None
 
     payer_id = sub_store.subscriber_for_entity(entity.id)  # the subscriber (2026-11-13)
     if payer_id is None or str(payer_id) != str(user_id):
         # Same answer as an unknown entity: an id is not confirmed to someone who should not ask.
-        return False, "That entity isn't on your billing account.", None
+        return False, say(
+            "That entity isn't on your billing account.", "That entity isn't one you pay for."
+        ), None
 
     user = _by_pk(User, user_id)
     if not has_permission(user, Permission.USER_INVITE, str(entity.id)):
@@ -1802,6 +1806,11 @@ def build_billing_accounts(user_id, *, countries: bool = False) -> dict:
     anchor, _currency = sub_store.billing_cycle_for_user(user_id)
     when = next_billing_from(anchor, clock.now())
     wallet, groups = payment_methods._accounts_with_cards(user_id)
+    if not sub_store.MULTI_BILLING_ACCOUNTS:
+        # One account per payer (owner, 2026-12-12): a payer who opened several before the
+        # rule is shown the OLDEST only, the one every company was merged onto - no screen can
+        # then draw a list of accounts. The groups come oldest first.
+        groups = groups[:1]
     live = {m["id"]: m for m in wallet["methods"]}
     payer = _person(_by_pk(User, user_id), user_id)
 

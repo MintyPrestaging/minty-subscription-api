@@ -76,6 +76,8 @@ EXPIRING_SOON_MONTHS = 2
 #: The refusal for a card confirmed into NO billing account (the user's rule, 2026-10-01:
 #: a card is only ever added through a billing account). The web matches on it.
 ACCOUNT_REQUIRED = "Choose a billing account for this card."
+# One card per subscriber: the payer's first card opens its account with an email and a name.
+CARD_DETAILS_REQUIRED = "Add your email for invoices, then save the card."
 
 
 class PaymentMethodError(Exception):
@@ -619,7 +621,10 @@ def _payer_customer_for_confirm(user_id, intent_customer: str | None) -> tuple[s
     customer_id = customer.get("id")
     if not customer_id:
         raise PaymentMethodError(
-            "We couldn't open a billing account for that card. Let's try again?",
+            sub_store.say(
+                "We couldn't open a billing account for that card. Let's try again?",
+                "We couldn't save that card. Let's try again?",
+            ),
             status=502,
         )
     # NOT swallowed the way ``_seed_user_customer_mapping`` swallows its own failures: the
@@ -757,7 +762,7 @@ def _require_account(billing_group_id, billing_email, billing_company) -> None:
         return
     if str(billing_email or "").strip() and str(billing_company or "").strip():
         return
-    raise PaymentMethodError(ACCOUNT_REQUIRED, status=422)
+    raise PaymentMethodError(sub_store.say(ACCOUNT_REQUIRED, CARD_DETAILS_REQUIRED), status=422)
 
 
 def confirm_into_account(
@@ -791,7 +796,7 @@ def confirm_into_account(
     elif email is not None or company is not None:
         email, company = validate_identity(email, company, require_both=True)
     else:
-        raise PaymentMethodError(ACCOUNT_REQUIRED, status=422)
+        raise PaymentMethodError(sub_store.say(ACCOUNT_REQUIRED, CARD_DETAILS_REQUIRED), status=422)
     return confirm_setup(
         user_id, setup_intent_id, make_default=make_default,
         billing_group_id=group_id, billing_email=email, billing_company=company,
@@ -931,10 +936,15 @@ def account_of(user_id, account_id):
     """
     wanted = str(account_id or "").strip()
     if not wanted:
-        raise PaymentMethodError("No billing account was given.", status=400)
+        raise PaymentMethodError(
+            sub_store.say("No billing account was given.", "Your card couldn't be found."), status=400
+        )
     account = sub_store.billing_group(wanted)
     if account is None or str(account.payer_user_id) != str(user_id):
-        raise PaymentMethodError("That billing account couldn't be found.", status=404)
+        raise PaymentMethodError(
+            sub_store.say("That billing account couldn't be found.", "Your card couldn't be found."),
+            status=404,
+        )
     return account
 
 
@@ -953,7 +963,10 @@ def _owned(user_id, payment_method_id: str) -> tuple[str, dict]:
 
     customer_id = sub_store.customer_id_for_user(user_id)
     if not customer_id:
-        raise PaymentMethodError("You don't have a billing account yet.", status=409)
+        raise PaymentMethodError(
+            sub_store.say("You don't have a billing account yet.", "You don't have a card yet."),
+            status=409,
+        )
 
     try:
         pm = retrieve_payment_method(payment_method_id)

@@ -33,6 +33,7 @@ from ninja import Router
 
 from billing.api._json import body, error, int_arg, respond, user_id
 from billing.services._log import logger
+from billing.services.store import say
 from core import flask_client
 from core.auth import SelfBearerAuth
 
@@ -125,7 +126,12 @@ def my_subscriber_options(request):
         logger.exception("subscriber options API failed for user {} entity {}", uid, entity_id)
         return error("Could not load the subscribers.", 500)
     if payload is None:
-        return error("That entity isn't on your billing account.", 404)
+        return error(
+            say(
+                "That entity isn't on your billing account.", "That entity isn't one you pay for."
+            ),
+            404,
+        )
     return respond(payload)
 
 

@@ -234,6 +234,83 @@ def test_bill_to_falls_back_to_the_payer_without_a_cardholder(app, wallet):  # n
     assert result["payer"]["name"] not in ("", "Success")
 
 
+def test_the_accounts_read_shows_the_oldest_account_only(app, wallet):  # noqa: F811
+    """A payer who opened several accounts before the rule is shown ONE - the oldest, the one
+    every company was merged onto - so no screen can draw a list of accounts (2026-12-14)."""
+    from billing.services import portal, store
+
+    payer = _payer()
+    from datetime import timedelta
+
+    from django.utils import timezone
+    from minty_db.models import PayerBillingGroup
+
+    oldest = store.create_billing_account(payer.id, "pm_a", billing_company="Success")
+    # One transaction stamps both alike; the real accounts were opened days apart.
+    PayerBillingGroup.objects.filter(id=oldest.id).update(
+        created_at=timezone.now() - timedelta(days=60)
+    )
+    store.create_billing_account(payer.id, "pm_b", billing_company="Failed")
+    wallet["methods"] = [_card("pm_a"), _card("pm_b", last4="0341")]
+
+    accounts = portal.build_billing_accounts(payer.id)["accounts"]
+
+    assert [a["id"] for a in accounts] == [str(oldest.id)]
+
+
+def test_the_messages_name_the_card_not_an_account(app):
+    """Every refusal the payer reads is worded for one card (2026-12-14)."""
+    from billing.services import payment_methods, store
+    from billing.services.payment_methods import PaymentMethodError
+
+    assert store.say("the account words", "the card words") == "the card words"
+    with pytest.raises(PaymentMethodError) as exc:
+        payment_methods._require_account(None, None, None)
+    assert exc.value.message == "Add your email for invoices, then save the card."
+    assert "billing account" not in exc.value.message
+
+
+def test_the_invoice_bills_the_cardholder(app, monkeypatch):
+    """The invoice PDF's "Bill to" is the cardholder, as 08-B's - never the account's label."""
+    from billing.services import payment_methods
+    from billing.tests.engine.test_invoice_document import (
+        ADDRESS,
+        _account,
+        _document,
+        _hkd,
+        _invoice,
+        _lines,
+    )
+    from billing.tests.engine.test_invoice_document import _payer as _pdf_payer
+
+    _hkd()
+    payer = _pdf_payer()
+    account = _account(payer, company="Success")
+    monkeypatch.setattr(
+        payment_methods,
+        "list_for_user",
+        lambda user_id: {
+            "has_account": True, "default_id": None, "total": 1,
+            "methods": [{"id": "pm_charged", "address": ADDRESS, "cardholder": "Jane Chan"}],
+        },
+    )
+    invoice = _invoice(payer, total=28000, billing_group_id=account.id)
+    _lines(invoice, (_entity(None, "Acme Ltd"), "Petty Cash", 28000, "full", None))
+
+    assert _document(payer, invoice).bill_to_name == "Jane Chan"
+
+
+def test_with_multi_accounts_the_read_lists_every_account(app, wallet, multi):  # noqa: F811
+    from billing.services import portal, store
+
+    payer = _payer()
+    store.create_billing_account(payer.id, "pm_a", billing_company="Success")
+    store.create_billing_account(payer.id, "pm_b", billing_company="Failed")
+    wallet["methods"] = [_card("pm_a"), _card("pm_b", last4="0341")]
+
+    assert len(portal.build_billing_accounts(payer.id)["accounts"]) == 2
+
+
 # --- the switch on: today's multi-card behaviour -------------------------------------
 
 

@@ -919,6 +919,7 @@ def test_retry_payment_speaks_for_the_processor(client, user, entity, payer_is, 
     assert down.json() == {"error": "We couldn't reach the card processor. Try again shortly."}
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_retry_payment_without_a_billing_account_is_a_409(client, entity, co_admin, payer_is, designate, services):
     payer_is(None)
     designate(co_admin.id)

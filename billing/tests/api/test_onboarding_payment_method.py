@@ -151,6 +151,7 @@ def test_confirm_makes_the_new_card_the_default_when_asked(client, user, monkeyp
     }
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_confirm_naming_no_account_is_refused_before_stripe(client, user, monkeypatch):
     """THE RULE (2026-10-01): no card is saved unattached to a billing account. 422 in the
     sentence the web matches, before anything is attached or created at Stripe."""
@@ -172,6 +173,7 @@ def test_confirm_naming_no_account_is_refused_before_stripe(client, user, monkey
     assert res.json() == {"error": "Choose a billing account for this card."}
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_confirm_with_someone_elses_account_is_refused_before_stripe(client, user, other_user, monkeypatch):
     """Checked HERE now, not after the attach: the onboarding twin used to reach the
     ownership check only once the card was on the customer."""
@@ -226,6 +228,7 @@ def test_opening_an_account_refuses_a_non_english_email(client, user, monkeypatc
     assert res.json() == {"error": NOT_ENGLISH}
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_opening_an_account_needs_a_saved_card(client, user):
     res = post_json(client, "/api/onboarding/billing/accounts", {}, **bearer(user))
     assert res.status_code == 400
@@ -359,6 +362,7 @@ def test_authorize_nominates_before_it_records_consent(client, user, entity, mon
     assert store.has_billing_consent(str(entity.id), str(user.id)) is False
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_authorize_for_a_company_on_no_account_is_refused_and_records_nothing(client, user, entity):
     """No fallback to the Stripe customer's default card (the user's rule, 2026-10-01): with
     no billing account chosen the answer is 402, so the screen opens the account picker, and

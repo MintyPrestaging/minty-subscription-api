@@ -379,6 +379,7 @@ def test_a_card_less_recipient_can_be_sent_an_offer(db_session, monkeypatch):
     assert calls["charges"] == []
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_accepting_without_a_billing_account_is_refused_and_charges_nothing(
     db_session, monkeypatch
 ):
@@ -400,6 +401,7 @@ def test_accepting_without_a_billing_account_is_refused_and_charges_nothing(
     assert offer.status == "pending"
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_accepting_with_someone_elses_account_is_refused(db_session, monkeypatch):
     """The account id comes from the browser. One belonging to anyone but the INCOMING
     payer - here the outgoing payer's own - answers exactly like one that does not exist,
@@ -424,6 +426,7 @@ def test_accepting_with_someone_elses_account_is_refused(db_session, monkeypatch
     assert offer.status == "pending"
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_accepting_with_an_unknown_account_is_refused(db_session, monkeypatch):
     transfers, calls = _wire(monkeypatch, db_session, card=False)
     offer = _offer(db_session, transfers)
@@ -460,6 +463,7 @@ def test_accepting_with_your_own_account_nominates_that_exact_account(db_session
     assert calls["flips"], "the handover completed"
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_accepting_onto_an_account_whose_card_has_expired_is_refused(db_session, monkeypatch):
     """Owner, 2026-12-03: an expired card must not be chosen - it could only decline. Refused
     before anything moves, the offer left pending for another account."""

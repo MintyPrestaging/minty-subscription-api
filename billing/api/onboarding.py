@@ -28,7 +28,7 @@ from ninja import Router
 
 from billing.api._json import body, error, respond, user_id
 from billing.services._log import logger
-from billing.services.store import _by_pk
+from billing.services.store import _by_pk, say
 
 onboarding_router = Router()
 
@@ -201,7 +201,12 @@ def billing_accounts(request):
     payload = body(request)
     payment_method = str(payload.get("payment_method") or "").strip()
     if not payment_method:
-        return error("A saved card is required to open a billing account.", 400)
+        return error(
+            say(
+                "A saved card is required to open a billing account.", "Save a card first."
+            ),
+            400,
+        )
     billing_email = payload.get("billing_email")
     billing_company = payload.get("billing_company")
 

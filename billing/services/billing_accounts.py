@@ -147,7 +147,13 @@ def set_default_card(user_id, account_id, payment_method_id) -> dict:
     account = account_of(user_id, account_id)
     _refuse_expired(pm)
     if not sub_store.card_on_group(account.id, payment_method_id):
-        raise PaymentMethodError("That card isn't on this billing account.", status=404)
+        raise PaymentMethodError(
+            sub_store.say(
+                "That card isn't on this billing account.",
+                "That card isn't the one you're charged to.",
+            ),
+            status=404,
+        )
     if account.stripe_payment_method_id != payment_method_id:
         sub_store.set_group_default_card(account.id, payment_method_id)
     return _accounts(user_id)
@@ -222,8 +228,11 @@ def update(
             _owned(user_id, account.stripe_payment_method_id)
         except PaymentMethodError as exc:
             raise PaymentMethodError(
-                "This billing account has no card to keep its address on. "
-                "Add a card to it first.",
+                sub_store.say(
+                    "This billing account has no card to keep its address on. "
+                    "Add a card to it first.",
+                    "There's no card to keep an address on. Add a card first.",
+                ),
                 status=409,
             ) from exc
         write_billing_address(user_id, account.stripe_payment_method_id, cleaned, name=holder)
@@ -261,9 +270,10 @@ def _may_establish(user_id, entity_id) -> bool:
 
 
 def _expired_on(target, person) -> str:
-    return (
+    return sub_store.say(
         f"The card on {_name(target, person)} has expired. "
-        "Add a new card to it, or choose another account."
+        "Add a new card to it, or choose another account.",
+        "Your card has expired. Change card, then try again.",
     )
 
 
@@ -334,24 +344,33 @@ def move_company(user_id, entity_id, account_id) -> dict:
     leaving = sub_store.billing_group(nomination.billing_group_id) if nomination else None
     if sub_store.entity_is_past_due(entity_id, payer):
         raise PaymentMethodError(
-            f"{company}'s last payment on {_name(leaving, person)} didn't go through. "
-            "Settle it there first, then move the entity."
-            if leaving is not None
-            else f"{company}'s last payment didn't go through. "
-            "Settle it first, then choose its billing account.",
+            sub_store.say(
+                f"{company}'s last payment on {_name(leaving, person)} didn't go through. "
+                "Settle it there first, then move the entity."
+                if leaving is not None
+                else f"{company}'s last payment didn't go through. "
+                "Settle it first, then choose its billing account.",
+                f"{company}'s last payment didn't go through. Pay it first, then try again.",
+            ),
             status=409,
         )
     if target.dunning_started_at is not None:
         raise PaymentMethodError(
-            f"A payment on {_name(target, person)} didn't go through. Settle it before "
-            "moving an entity onto it.",
+            sub_store.say(
+                f"A payment on {_name(target, person)} didn't go through. Settle it before "
+                "moving an entity onto it.",
+                "A payment on your card didn't go through. Pay it first, then try again.",
+            ),
             status=409,
         )
     try:
         _customer_id, pm = _owned(user_id, target.stripe_payment_method_id)
     except PaymentMethodError as exc:
         raise PaymentMethodError(
-            f"{_name(target, person)} has no card it can charge. Add a card to it first.",
+            sub_store.say(
+                f"{_name(target, person)} has no card it can charge. Add a card to it first.",
+                "There's no card to charge. Add a card first.",
+            ),
             status=409,
         ) from exc
     if card_has_expired(pm):

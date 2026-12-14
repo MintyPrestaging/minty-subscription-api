@@ -690,6 +690,7 @@ def _no_stripe_reads(monkeypatch, pm):
     ],
     ids=["nothing", "email only", "company only", "blank email", "blank group"],
 )
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_confirm_naming_no_account_is_refused_before_stripe(app, wallet, stubbed_accounts, monkeypatch, fields):
     """THE RULE: no card saved unattached to a billing account. Refused 422 before the
     SetupIntent is even read — so nothing is attached, no customer is created, no default
@@ -711,6 +712,7 @@ def test_a_confirm_naming_no_account_is_refused_before_stripe(app, wallet, stubb
     assert wallet["accounts"] == []
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_the_routes_front_half_refuses_an_empty_confirm_the_same_way(app, wallet, stubbed_accounts, monkeypatch):
     """``confirm_into_account`` (both routes) answers the same sentence, before Stripe."""
     from billing.services.payment_methods import ACCOUNT_REQUIRED, PaymentMethodError

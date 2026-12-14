@@ -70,6 +70,14 @@ from billing.services.constants import (
 # minty-onboarding-web carry the same switch for their screens.
 MULTI_BILLING_ACCOUNTS = False
 
+
+def say(multi: str, single: str) -> str:
+    """A sentence the payer reads, in the words of the rule in force: ``multi`` names billing
+    accounts; ``single`` (one card per subscriber, owner 2026-12-12) names only the card - a
+    payer with one card never meets the idea of an account. Read when the message is made,
+    so a test that turns the switch on gets the account words."""
+    return multi if MULTI_BILLING_ACCOUNTS else single
+
 # Columns a caller may set on an existing row WITHOUT disturbing the fields it doesn't
 # pass. payer_user_id / entity_id / function_code are identity and handled separately.
 _MODULE_MUTABLE_FIELDS = frozenset(

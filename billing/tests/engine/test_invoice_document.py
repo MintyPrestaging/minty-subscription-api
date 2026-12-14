@@ -226,6 +226,7 @@ def test_every_company_row_is_one_stripe_item_in_stripe_s_own_words(app, monkeyp
 # --- Bill to -----------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_bill_to_is_the_invoices_billing_account_as_08b_prints_it(app, monkeypatch):
     _hkd()
     payer = _payer()
@@ -243,6 +244,7 @@ def test_bill_to_is_the_invoices_billing_account_as_08b_prints_it(app, monkeypat
     assert doc.bill_to_email == "billing@companyalimited.com"
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_an_invoice_from_before_accounts_belongs_to_the_oldest_account(app, monkeypatch):
     """The same attribution as the invoice list's account filter and dunning's - the PDF
     and the page it is downloaded from agree on whose invoice it is."""

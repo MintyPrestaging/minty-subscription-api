@@ -80,6 +80,7 @@ def _read(payer, **kwargs):
 # --- the read model -----------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_accounts_come_oldest_first_named_or_as_the_payer(app, wallet):  # noqa: F811
     """The first is the one 08-A shows by default. An account nobody named reads as the
     payer — what every account opened before names existed renders as."""
@@ -138,6 +139,7 @@ def test_the_address_is_the_charged_cards_billing_address(app, wallet, countries
     assert address["country_name"] == "Hong Kong"
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_bill_to_email_is_the_billing_email_then_the_shared_business_email_then_the_payer(
     app, wallet  # noqa: F811
 ):
@@ -181,6 +183,7 @@ def test_a_charged_card_stripe_no_longer_holds_reads_as_no_card(app, wallet):  #
     assert view["address"] is None
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_companies_are_listed_with_what_is_owed(app, wallet, monkeypatch):  # noqa: F811
     from billing.services import clock, store
 
@@ -341,6 +344,7 @@ def _nominate(entity, payer, account):
     store.nominate_group_for_entity(entity.id, payer.id, account.id, source="chosen")
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_the_next_bill_is_what_the_renewal_runner_would_charge_that_account(
     app, wallet, monkeypatch  # noqa: F811
 ):
@@ -474,6 +478,7 @@ def _failed_invoice(payer, account, *, total, status="open", currency="HKD", ide
     ).save(force_insert=True)
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_the_failed_bill_is_what_the_accounts_declined_invoices_still_owe(
     app, wallet  # noqa: F811
 ):
@@ -696,6 +701,7 @@ def test_the_email_rule_is_english_only_but_still_shallow(email):
     assert billing_accounts.validate_identity(email, None, require_both=False) == (email, None)
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_an_account_whose_card_is_gone_cannot_hold_an_address(app, wallet, countries):  # noqa: F811
     from billing.services import billing_accounts
     from billing.services.payment_methods import PaymentMethodError
@@ -746,6 +752,7 @@ def _two_accounts(wallet):  # noqa: F811
     return payer, acme, beta, moving
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_moving_repoints_the_company_and_charges_nothing(app, wallet):  # noqa: F811
     from minty_db.models import SubscriptionInvoice
 
@@ -804,6 +811,7 @@ def test_a_busy_account_behind_keeps_its_date_and_the_company_carries_a_claim(
     assert store.module_row(moving.id, "PETTY_CASH").billed_through == PAID_TO
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_past_due_company_is_settled_before_it_moves(app, wallet):  # noqa: F811
     """Its debt is an invoice Acme raised; the retries and "Pay now" follow the account it
     is on. Moved, they would chase Beta, find nothing owed, and nothing could clear it."""
@@ -824,6 +832,7 @@ def test_a_past_due_company_is_settled_before_it_moves(app, wallet):  # noqa: F8
     assert str(store.nomination_for_entity(moving.id, payer.id).billing_group_id) == str(acme.id)
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_target_in_dunning_is_refused(app, wallet):  # noqa: F811
     from billing.services import billing_accounts, store
     from billing.services.payment_methods import PaymentMethodError
@@ -840,6 +849,7 @@ def test_a_target_in_dunning_is_refused(app, wallet):  # noqa: F811
     assert "A payment on Beta Ltd didn't go through" in caught.value.message
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_target_whose_card_is_gone_is_refused(app, wallet):  # noqa: F811
     from billing.services import billing_accounts
     from billing.services.payment_methods import PaymentMethodError
@@ -1102,6 +1112,7 @@ def test_a_card_is_good_to_the_end_of_its_expiry_month(app, wallet):  # noqa: F8
     assert not payment_methods.card_has_expired({"id": "pm_link", "type": "link"})
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_target_whose_card_has_expired_is_refused(app, wallet):  # noqa: F811
     from billing.services import billing_accounts, store
     from billing.services.payment_methods import PaymentMethodError
@@ -1119,6 +1130,7 @@ def test_a_target_whose_card_has_expired_is_refused(app, wallet):  # noqa: F811
     assert str(store.nomination_for_entity(moving.id, payer.id).billing_group_id) == str(acme.id)
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_staying_on_an_account_whose_card_has_expired_is_refused(app, wallet):  # noqa: F811
     """The 16:12 path: the company was already on the account, so the "move" was a no-op and
     the charge that followed went to the expired card."""

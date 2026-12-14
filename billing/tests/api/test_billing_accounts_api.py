@@ -77,6 +77,7 @@ def test_the_country_list_is_opt_in(client, user, countries, wallet):  # noqa: F
         ("move", {"account": "a1"}, "No entity was given."),
     ],
 )
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_missing_id_is_a_400_that_says_which(client, user, wallet, action, payload, words):  # noqa: F811
     wallet["methods"] = [_card("pm_mine")]
 
@@ -86,6 +87,7 @@ def test_a_missing_id_is_a_400_that_says_which(client, user, wallet, action, pay
     assert response.json()["error"] == words
 
 
+@pytest.mark.usefixtures("multi_accounts")
 @pytest.mark.parametrize("action", ["update", "default-card", "move"])
 def test_someone_elses_account_is_not_found_on_every_write(
     client, user, other_user, entity, wallet, action  # noqa: F811
@@ -110,6 +112,7 @@ def test_someone_elses_account_is_not_found_on_every_write(
     assert store.billing_group(theirs.id).billing_company == "Not Yours Ltd"
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_refused_move_reaches_the_page_as_its_sentence(client, user, entity, wallet):  # noqa: F811
     from billing.services import store
 
@@ -131,6 +134,7 @@ def test_a_refused_move_reaches_the_page_as_its_sentence(client, user, entity, w
     )
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_move_answers_the_accounts_and_what_went_where(client, user, entity, wallet):  # noqa: F811
     from billing.services import store
 
@@ -285,6 +289,7 @@ def test_a_non_english_email_is_refused_before_stripe(client, user, confirm_spy,
     assert confirm_spy == []
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_card_naming_no_account_is_refused_before_stripe(client, user, monkeypatch):
     """THE RULE (2026-10-01): a card is only ever added through a billing account. The old
     "save the card and nothing else" confirm is a 422 now, and nothing reaches Stripe."""

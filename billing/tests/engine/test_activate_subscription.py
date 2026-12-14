@@ -349,6 +349,7 @@ def test_activating_writes_the_payer_the_account_and_the_consent(shop):
     assert store.billing_group_for_entity(entity.id, owner.id) is not None
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_activating_a_company_on_no_account_leaves_no_payer_behind(shop):
     """THE PICKER'S LOOP depends on this. The account cannot be read before a payer exists
     (a nomination is keyed on the pair), so the stamp happens first and the 402 rolls it

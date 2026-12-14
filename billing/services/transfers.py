@@ -988,7 +988,10 @@ def _accept(
     # is told, rather than a restatement of something the offering screen already refused.
     customer_id = store.customer_id_for_user(offer.to_user_id)
     if not customer_id:
-        return False, "Choose a billing account before taking over the billing.", None
+        return False, store.say(
+            "Choose a billing account before taking over the billing.",
+            "Add a card before taking over the billing.",
+        ), None
 
     # THE INCOMING PAYER'S BILLING ACCOUNT, chosen on the accept screen.
     #
@@ -1006,7 +1009,10 @@ def _accept(
     # (Nominated below, with the step that uses it: inside the deferred branch's transaction,
     # or ahead of the charge on the charge-now path.)
     if group is None and store.billing_group_for_entity(entity_id, offer.to_user_id) is None:
-        return False, "Choose a billing account before taking over the billing.", None
+        return False, store.say(
+            "Choose a billing account before taking over the billing.",
+            "Add a card before taking over the billing.",
+        ), None
 
     # NOTHING IS CHARGED FOR DAYS THAT HAVE NOT STARTED YET.
     #

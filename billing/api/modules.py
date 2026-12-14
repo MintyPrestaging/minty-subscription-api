@@ -34,7 +34,7 @@ from ninja import Router
 
 from billing.api._json import IsoJSONEncoder, body, error, respond
 from billing.services._log import logger
-from billing.services.store import _by_pk
+from billing.services.store import _by_pk, say
 from core.auth import EntityBearerAuth
 from core.exceptions import NotFoundError, PermissionDeniedError
 from core.policy import Permission, has_permission
@@ -393,7 +393,11 @@ def _activate_subscription(request, entity, user, payload):
     except payment_methods.PaymentMethodError as exc:
         return error(exc.message, exc.status)
     except NotFoundError as exc:
-        return error(str(exc) or "That billing account couldn't be found.", 404)
+        return error(
+            str(exc)
+            or say("That billing account couldn't be found.", "Your card couldn't be found."),
+            404,
+        )
 
     # Running trial or lapsed one? Asked of the COMPANY, before anything is written, so
     # activation cannot change its own answer. The codes gate it: with none named this is
@@ -640,7 +644,10 @@ def _retry_payment(request, entity, user, payload):
 
     payer_id = sub_store.payer_for_entity(str(entity.id))
     if not payer_id:
-        return error("This entity has no billing account.", 409)
+        return error(
+            say("This entity has no billing account.", "This entity has no card to charge."),
+            409,
+        )
     try:
         result = retry_now(payer_id, str(entity.id))
     except Exception:

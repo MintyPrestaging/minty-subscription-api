@@ -78,6 +78,9 @@ HTTP_OK = 200
 #: matches it to open the Billing Accounts picker. ``moduleChanges.ts`` classifies the
 #: 402 with /choose a (card|billing account)/i, so the wording is load-bearing.
 NO_ACCOUNT_FOR_COMPANY = "Choose a billing account for this entity."
+# One card per subscriber: the same refusal, naming the card. minty-web's
+# `moduleChanges.noCardNominated` reads both as "choose a card|billing account" - keep that.
+NO_CARD_FOR_COMPANY = "Choose a card for this entity."
 
 #: The refusal for unticking or re-ticking a trial nobody has confirmed (owner, 2026-11-10). A
 #: trial's tick means "continue on a paid plan when it ends", and only a subscriber can promise
@@ -704,7 +707,7 @@ def authorize_entity_billing(entity, user, codes=None) -> dict:
     """
     user_id = getattr(user, "id", None)
     if store.billing_group_for_entity(entity.id, user_id) is None:
-        raise CheckoutError(NO_ACCOUNT_FOR_COMPANY, status=402)
+        raise CheckoutError(store.say(NO_ACCOUNT_FOR_COMPANY, NO_CARD_FOR_COMPANY), status=402)
     with transaction.atomic():
         # The company row says who agreed to pay (it authorises no charge since v0.29); the
         # modules named are confirmed one by one.
@@ -755,7 +758,7 @@ def activate_entity_billing(entity, user, codes=None) -> dict:
         if str(payer) != user_id:
             raise CheckoutError(SOMEONE_ELSE_ACTIVATED, status=409)
         if store.billing_group_for_entity(entity.id, payer) is None:
-            raise CheckoutError(NO_ACCOUNT_FOR_COMPANY, status=402)
+            raise CheckoutError(store.say(NO_ACCOUNT_FOR_COMPANY, NO_CARD_FOR_COMPANY), status=402)
         store.record_billing_consent(entity.id, payer, "confirmed")
         # Only the TICKED running trials continue (the owner, 2026-12-11); the others end
         # with their trial.
@@ -1754,7 +1757,7 @@ def _bill_transfer_in_house(entity_id, payer_user_id, customer_id: str, codes, *
             # accept blockers refuse this case up front; reaching it means the account
             # went away between the check and here.
             logger.error("transfer: could not anchor payer {}", payer_user_id)
-            return _failed("That billing account isn't set up to be charged.")
+            return _failed(store.say("That billing account isn't set up to be charged.", "Your card isn't set up to be charged."))
 
     # WHICH CARD the incoming payer is charged on: the one they nominated for THIS
     # company. Read before anything can succeed, because every paid return below has to
@@ -2767,7 +2770,7 @@ def _paid_cancel_terms(entity, user, code: str, row, also_cancelling=()) -> dict
     # the period boundaries still come from the payer's one anchor.
     paid_through = store.paid_through_for_entity(entity.id)
     if anchor is None or paid_through is None:
-        raise CheckoutError("This entity has no billing account yet.", status=409)
+        raise CheckoutError(store.say("This entity has no billing account yet.", "This entity has no card to charge yet."), status=409)
 
     access_end = cancel_access_end(
         paid_through, now, extension_days=policy.current().paid_cancel_access_days

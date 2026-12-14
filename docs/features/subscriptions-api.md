@@ -72,6 +72,17 @@ instead"). One account and one card already mean one renewal invoice per billing
 the payer's companies, one dunning episode that puts all of them past due together, and a
 transfer blocked while the subscriber is in dunning (`store.payer_is_dunning`).
 
+**AND NO "BILLING ACCOUNT" IN WHAT THE PAYER READS (the user, 2026-12-14, same switch).**
+`GET /api/me/billing/accounts` (`portal.build_billing_accounts`) returns the payer's OLDEST
+account only, so no screen can draw a list; and every refusal that named an account is worded
+for the card through `store.say(multi, single)` - read when the message is made, so a test with
+the switch on gets the account words (e.g. `checkout.NO_CARD_FOR_COMPANY` "Choose a card for this
+entity." - minty-web's `noCardNominated` reads "choose a card|billing account";
+`payment_methods.CARD_DETAILS_REQUIRED`; "Your card has expired. Change card, then try again.").
+The invoice PDF's "Bill to" is the cardholder, else the payer (`invoice_document._bill_to`), as
+08-B's `bill_to_name`. Every payer was merged and then DELETED down to one account on Supabase
+on 2026-12-14 (the emptied accounts' invoices and arrears re-pointed to the kept one first).
+
 **AND IT IS THE ONLY THING THAT MAKES A SUBSCRIBER (the user's, 2026-10-08).** A company's
 payer is established by exactly one act: putting it on a billing account and confirming
 billing. Two doors onto that act, and no others — the wizard's `POST

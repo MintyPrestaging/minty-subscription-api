@@ -159,6 +159,7 @@ def test_the_subscriber_options_route_needs_an_entity(client, user):
     assert response.json() == {"error": "entity is required"}
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_company_you_do_not_pay_for_is_a_404_and_not_a_403(client, user, monkeypatch):
     """"You are not the payer" and "no such company" are the same answer to someone who
     should not be asking. Telling them apart would confirm an id."""
@@ -578,6 +579,7 @@ def test_an_unreachable_flask_is_the_routes_500_not_a_stack_trace(client, user, 
     assert response.json() == {"error": "Something got stuck on my end!"}
 
 
+@pytest.mark.usefixtures("multi_accounts")
 def test_a_company_the_caller_does_not_pay_for_is_refused_before_flask_is_asked(client, user, entity, invite_setup):
     calls = invite_setup(_FlaskAnswer(200, {"status": "success", "email_sent": True}))
 
