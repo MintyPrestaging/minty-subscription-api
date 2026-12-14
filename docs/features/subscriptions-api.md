@@ -1066,6 +1066,23 @@ minty-web through Flask's login-gated re-handoff (`notify.settings_url` →
 travels in a link from here — Flask stays the only minter. Flask's `/handoff/minty-web` exists
 and minty-web is live (2026-09-30), so those links work.
 
+**Every button names who it is for (2026-12-14).**
+- `notify` puts the addressed account under `FOR_USER`, and the builders pass it on as
+  `for=<signed>` (`recipient_hint`: Django `signing`, salt `minty-email-recipient`, the shared
+  `SECRET_KEY`).
+- The transfer emails sign `portal_url(..., for_user=recipient)` in `transfers._notify`.
+- accounts-api compares it with whoever is signed in. The same person goes on. Someone else is asked
+  "This email was sent to b@…. You're signed in as a@…" with Sign in as / Stay as. Nobody signed in
+  gets the sign-in page with the address filled in. Detail: minty-accounts-api
+  `docs/features/authentication.md` §2.4.
+- The invitee of an invite + transfer has no account yet: their button is the invitation link,
+  which names its own address.
+- The renewal failed, retry failed and payment recovered buttons open the billing page,
+  `notify.billing_url` → `…?next=/subscription/billing?account=<billing_group_id>` (Manage billing
+  details, Payment Methods). Until 2026-12-14 they opened the bare origin, the company list.
+- `billing/tests/engine/test_email_recipient_links.py` pins each button and the hint's format (a
+  golden token shared with accounts-api's test).
+
 **Which emails exist (2026-09-30, both engines): exactly the eight approved Figma designs** —
 trial ending, renewal failed, dunning retry failed (the same design), payment recovered, and
 the four transfer notices. `renewal_paid` (the receipt) and `trial_expired` are retired: a
@@ -1110,8 +1127,10 @@ once `finalize` moves the company off `onboarding`. The body lists the steps sti
 "Choose how you keep your books" (worded for both Minty on its own and Xero since 2026-11-10; the
 Figma frame still reads "Connect Xero"), 5-8 accounts; the saved step itself counts as not done,
 NULL shows all four) under the template's
-optional `steps` block, and both "Continue setup" buttons open Flask's login-gated `/entity/{id}`
-(`notify.setup_url`), which sends a company in setup into the wizard at its saved step - the
+optional `steps` block, and both "Continue setup" buttons open accounts-api's `/entity/{id}/modules?for=`
+(`notify.setup_url`; `/entity/{id}` until 2026-12-14, which went by the Petty Cash dashboard and
+told a company without that module it was not activated), which sends a company in setup into the
+wizard at its saved step, for its creator - the
 wizard's own one-hour token never goes in an email. No unsubscribe link: three emails at most,
 stopping by themselves. Review with `manage.py preview_emails [--only EVENTS] [--send ADDRESS]`
 (all nine events from fixtures, no log rows - the port of Minty's `preview_billing_emails.py`,

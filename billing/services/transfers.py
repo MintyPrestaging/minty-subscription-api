@@ -1841,7 +1841,9 @@ def _notify(offer, kind: str, *, resend: bool = False) -> None:
                 or getattr(person, "username", None)
                 or (_recipient_name(offer) if key == "to_name" else "an admin")
             )
-        link = notifier.portal_url(path)
+        # Names who the button is for (``notify.recipient_hint``): opened while someone else
+        # is signed in, accounts-api asks instead of landing in that person's portal.
+        link = notifier.portal_url(path, for_user=recipient)
         extra = {}
         if kind == "requested":
             invitation = (

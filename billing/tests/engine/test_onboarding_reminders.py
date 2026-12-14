@@ -10,11 +10,14 @@ row back in time.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.core import mail as django_mail
+from django.core import signing
 from django.core.management import call_command
 
 
@@ -168,7 +171,7 @@ def test_an_inactive_creator_is_skipped_not_replaced(mail):
 
 @pytest.mark.django_db
 def test_the_email_lists_what_is_left_and_links_back_into_setup(mail):
-    eid, _, updated = _company(saved_step=4, name="Olive  &\nVine Ltd")
+    eid, creator, updated = _company(saved_step=4, name="Olive  &\nVine Ltd")
 
     _run(updated + timedelta(days=1))
 
@@ -176,7 +179,10 @@ def test_the_email_lists_what_is_left_and_links_back_into_setup(mail):
     assert message.subject == "Finish setting up Olive & Vine Ltd on Minty"
     assert message.from_email == "onboarding@minty.test"
     html = message.html
-    assert f'href="https://app.minty.test/entity/{eid}"' in html
+    # The wizard through the module choice, named for its creator (``notify.recipient_hint``).
+    href = re.search(rf'href="(https://app\.minty\.test/entity/{eid}/modules\?for=[^"]+)"', html).group(1)
+    hint = parse_qs(urlsplit(href).query)["for"][0]
+    assert signing.loads(hint, salt="minty-email-recipient") == {"u": str(creator)}
     assert "Choose how you keep your books" in html and "Set up your accounts" in html
     # Step 4 reads true for a company keeping its books in Minty as well as one using Xero.
     assert "Connect Xero" not in html and "on its own or connect Xero" in html

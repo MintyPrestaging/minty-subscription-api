@@ -90,6 +90,7 @@ from urllib.parse import urlencode
 
 import pytz
 from django.conf import settings
+from django.core import signing
 from django.core.mail import EmailMultiAlternatives
 from django.core.mail.message import SafeMIMEMultipart
 from django.db import IntegrityError, transaction
@@ -380,18 +381,56 @@ def sender_for(event: str) -> str:
     return onboarding_sender() if event == ONBOARDING_REMINDER else billing_sender()
 
 
-def setup_url(entity_id) -> str:
-    """Where a half-set-up company carries on: Flask's ``/entity/<id>``, which signs the
-    reader in, checks they belong to the company and sends a company still ``onboarding``
-    into the wizard with a fresh token, at the step they saved. No token goes in the link -
-    the wizard's lasts an hour. Without a company, Minty's front door."""
+# --- Who a link is for (2026-12-14) ---------------------------------------------------
+# Every button names the account its email is about - ``for=<signed>`` - so accounts-api can
+# tell the person signed in from the person the email was for: the same one goes straight on,
+# someone else is asked ("This email was sent to ... You're signed in as ..."), nobody signed
+# in gets the sign-in page with the address filled in (accounts-api ``hub/recipient.py``).
+# Django's ``signing`` over the ``SECRET_KEY`` both services share, under one salt; a golden
+# test on each side pins the format. Not a credential and no expiry: it only keeps an edited id
+# from showing whose address a link was for. Not in a link to an invitation, which names its
+# address itself.
+RECIPIENT_SALT = "minty-email-recipient"
+RECIPIENT_PARAM = "for"
+# The context key ``notify`` puts the addressed account under, for the builders.
+FOR_USER = "_for_user"
+
+
+def recipient_hint(user_id) -> str:
+    """The signed ``for=`` value naming ``user_id``, or ``""`` for nobody."""
+    return signing.dumps({"u": str(user_id)}, salt=RECIPIENT_SALT) if user_id else ""
+
+
+def _for(user_id) -> dict:
+    hint = recipient_hint(user_id)
+    return {RECIPIENT_PARAM: hint} if hint else {}
+
+
+def setup_url(entity_id, *, for_user=None) -> str:
+    """Where a half-set-up company carries on: accounts-api's ``/entity/<id>/modules``, which
+    signs the reader in and sends a company still ``onboarding`` into the wizard (its creator
+    or a superuser; any other member to the company list), at the step they saved. No token
+    goes in the link - the wizard's lasts an hour. Was ``/entity/<id>`` until 2026-12-14, which
+    went by the Petty Cash dashboard and told a company without that module it was not
+    activated. Without a company, Minty's front door."""
     root = base_url()
     if not root or not entity_id:
         return root
-    return f"{root}/entity/{entity_id}"
+    query = f"?{urlencode(_for(for_user))}" if for_user else ""
+    return f"{root}/entity/{entity_id}/modules{query}"
 
 
-def settings_url(entity_id) -> str:
+def billing_url(account_id, *, for_user=None) -> str:
+    """minty-web's billing page for one billing account - Manage billing details and the
+    payment methods (``/subscription/billing?account=``; the payer's oldest account without
+    one) - where a failed payment is put right."""
+    path = "/subscription/billing"
+    if account_id:
+        path += f"?{urlencode({'account': str(account_id)})}"
+    return handoff_url(path, for_user=for_user)
+
+
+def settings_url(entity_id, *, for_user=None) -> str:
     """The Module page for an entity — where every action actually is.
 
     The page is minty-web's (Part 2 step 4), reached through Flask's login-gated
@@ -404,7 +443,7 @@ def settings_url(entity_id) -> str:
     root = base_url()
     if not root or not entity_id:
         return root
-    return handoff_url(module_page_path(entity_id), entity_id=entity_id)
+    return handoff_url(module_page_path(entity_id), entity_id=entity_id, for_user=for_user)
 
 
 def module_page_path(entity_id) -> str:
@@ -416,24 +455,27 @@ def module_page_path(entity_id) -> str:
     return f"/entity/{entity_id}/company/settings/modules"
 
 
-def handoff_path(next_path: str, *, entity_id=None) -> str:
-    """``/handoff/minty-web?next=...[&entity_id=...]`` — the PATH on Flask that
-    authenticates the caller and hands them to ``next_path`` in minty-web. Relative, for a
-    caller that prefixes its own Minty origin (the notice API's ``settings_path``)."""
+def handoff_path(next_path: str, *, entity_id=None, for_user=None) -> str:
+    """``/handoff/minty-web?next=...[&entity_id=...][&for=...]`` — the PATH on accounts-api
+    that authenticates the caller and hands them to ``next_path`` in minty-web. Relative, for
+    a caller that prefixes its own Minty origin (the notice API's ``settings_path``, which
+    names nobody: it is read by whoever is signed in). ``for_user``: the account an email's
+    button is for (``recipient_hint``)."""
     params = {"next": "/" + str(next_path or "").lstrip("/")}
     if entity_id:
         params["entity_id"] = str(entity_id)
+    params.update(_for(for_user))
     return f"/handoff/minty-web?{urlencode(params)}"
 
 
-def handoff_url(next_path: str, *, entity_id=None) -> str:
-    """``{ACCOUNTS_API_PUBLIC_URL}`` + ``handoff_path`` — a link into minty-web that Flask
-    authenticates on the way through. Empty when there is no public origin, like every
-    other link here."""
+def handoff_url(next_path: str, *, entity_id=None, for_user=None) -> str:
+    """``{ACCOUNTS_API_PUBLIC_URL}`` + ``handoff_path`` — a link into minty-web that
+    accounts-api authenticates on the way through. Empty when there is no public origin,
+    like every other link here."""
     root = base_url()
     if not root:
         return root
-    return root + handoff_path(next_path, entity_id=entity_id)
+    return root + handoff_path(next_path, entity_id=entity_id, for_user=for_user)
 
 
 def invitation_url(token: str) -> str:
@@ -447,12 +489,12 @@ def invitation_url(token: str) -> str:
     return f"{root}/invitation/accept/{token}"
 
 
-def portal_url(next_path: str = "/subscription/subscriptions") -> str:
+def portal_url(next_path: str = "/subscription/subscriptions", *, for_user=None) -> str:
     """The payer portal in minty-web (``/subscription/subscriptions``, or ``/incoming`` for
     the recipient of a handover), through the same re-handoff. Replaces the JWT-minting
     ``billing_app_profile_unscoped_url`` Flask's transfer notices used - see
     ``settings_url`` for why no token travels in a link from here."""
-    return handoff_url(next_path)
+    return handoff_url(next_path, for_user=for_user)
 
 
 # --- Inline images ------------------------------------------------------------
@@ -617,7 +659,7 @@ def _trial_ending(ctx: dict) -> dict:
             f"choose a subscription plan before {ends}.",
         ],
         "cta_label": "Go to Manage Subscription",
-        "cta_url": settings_url(ctx.get("entity_id")),
+        "cta_url": settings_url(ctx.get("entity_id"), for_user=ctx.get(FOR_USER)),
     }
 
 
@@ -669,7 +711,7 @@ def _renewal_failed(ctx: dict) -> dict:
         "body": ["We could not process your latest subscription payment."]
         + _payment_failed_body(pay_by(ctx.get("deadline"), ctx.get("zone"))),
         "cta_label": "Go to Manage Subscription",
-        "cta_url": base_url(),
+        "cta_url": billing_url(ctx.get("billing_group_id"), for_user=ctx.get(FOR_USER)),
     }
 
 
@@ -680,7 +722,7 @@ def _dunning_retry_failed(ctx: dict) -> dict:
         "body": ["We still could not process your subscription payment."]
         + _payment_failed_body(pay_by(ctx.get("deadline"), ctx.get("zone"))),
         "cta_label": "Go to Manage Subscription",
-        "cta_url": base_url(),
+        "cta_url": billing_url(ctx.get("billing_group_id"), for_user=ctx.get(FOR_USER)),
     }
 
 
@@ -693,7 +735,7 @@ def _payment_recovered(ctx: dict) -> dict:
             "We have successfully received your payment.",
         ],
         "cta_label": "Go to Minty",
-        "cta_url": base_url(),
+        "cta_url": billing_url(ctx.get("billing_group_id"), for_user=ctx.get(FOR_USER)),
     }
 
 
@@ -854,7 +896,7 @@ def _onboarding_reminder(ctx: dict) -> dict:
         "steps": remaining_steps(ctx.get("saved_step")),
         "footnote": "Once your entity is set up, these reminders stop.",
         "cta_label": "Continue setup",
-        "cta_url": setup_url(ctx.get("entity_id")),
+        "cta_url": setup_url(ctx.get("entity_id"), for_user=ctx.get(FOR_USER)),
     }
 
 
@@ -1234,6 +1276,8 @@ def notify(user_id, event: str, *, dedupe_key: str, context: dict | None = None)
             logger.debug("notify: {} / {} already sent", event, dedupe_key)
             return False
 
+        # The account this email is about, for its button's ``for=`` (``recipient_hint``).
+        context = {**(context or {}), FOR_USER: user_id}
         message = build_message(event, context, address=address, first_name=first_name)
         intended = address
         address, message.subject = redirected(address, message.subject)
