@@ -48,6 +48,7 @@ ROUTES = (
     ("POST", "/subscriptions/transfer/respond"),
     ("POST", "/subscriptions/transfer/seen"),
     ("POST", "/subscriptions/transfer/cancel"),
+    ("POST", "/subscriptions/transfer/resend"),
     ("GET", "/subscriptions/transfers"),
     ("GET", "/subscriptions/transfers/{transfer_id}/company"),  # the offered company, read by its recipient
     ("GET", "/invoices"),
@@ -150,7 +151,7 @@ def _required(payload: dict, field: str) -> str:
 
 
 def _transfer_call(request, handler, *, description: str):
-    """The shared shell for the four handover routes: 400 only for a missing routing id,
+    """The shared shell for the handover routes: 400 only for a missing routing id,
     **422 with a full sentence** for any business refusal, 500 for a surprise."""
     uid = user_id(request)
     payload = body(request)
@@ -274,6 +275,20 @@ def my_transfer_cancel(request):
         request,
         lambda uid, payload: (*transfers.cancel_transfer(uid, _required(payload, "transfer")), None),
         description="transfer cancel",
+    )
+
+
+@me_router.post("/subscriptions/transfer/resend", summary="Send a handover request email again")
+def my_transfer_resend(request):
+    """Body: ``{transfer}``. 07-C's *Resend request* (the owner, 2026-12-14): the same email
+    again, no limit; the offer's deadline stays. Only the person who asked, while it is
+    pending (``transfers.resend_transfer``)."""
+    from billing.services import transfers
+
+    return _transfer_call(
+        request,
+        lambda uid, payload: (*transfers.resend_transfer(uid, _required(payload, "transfer")), None),
+        description="transfer resend",
     )
 
 

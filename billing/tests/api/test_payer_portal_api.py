@@ -420,6 +420,41 @@ def test_cancelling_reports_the_service_s_refusal(client, user, monkeypatch):
     assert "already being processed" in response.json()["error"]
 
 
+def test_resending_needs_a_transfer_id(client, user):
+    response = _post(client, user, f"{PORTAL}/transfer/resend", {})
+    assert response.status_code == 400
+
+
+def test_resending_is_the_callers_own(client, user, monkeypatch):
+    from billing.services import transfers
+
+    seen = {}
+    monkeypatch.setattr(
+        transfers, "resend_transfer",
+        lambda uid, tid: seen.update(uid=uid, tid=tid) or (True, "Sent again."),
+    )
+
+    response = _post(client, user, f"{PORTAL}/transfer/resend", {"transfer": "t1"})
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "message": "Sent again."}
+    assert seen == {"uid": str(user.id), "tid": "t1"}
+
+
+def test_resending_reports_the_service_s_refusal(client, user, monkeypatch):
+    from billing.services import transfers
+
+    monkeypatch.setattr(
+        transfers, "resend_transfer",
+        lambda *_a, **_k: (False, "That handover isn't open any more."),
+    )
+
+    response = _post(client, user, f"{PORTAL}/transfer/resend", {"transfer": "t1"})
+
+    assert response.status_code == 422
+    assert "isn't open any more" in response.json()["error"]
+
+
 def test_the_inbox_is_scoped_to_the_token_not_the_request(client, user, monkeypatch):
     """The one recipient-scoped read in this file. Every other portal query filters on
     ``payer_user_id``; this one deliberately returns companies the caller does NOT pay
@@ -448,6 +483,7 @@ def test_the_handover_routes_answer_preflight_without_a_token(client):
         (f"{PORTAL}/transfer", "POST"),
         (f"{PORTAL}/transfer/respond", "POST"),
         (f"{PORTAL}/transfer/cancel", "POST"),
+        (f"{PORTAL}/transfer/resend", "POST"),
         (f"{PORTAL}/transfers", "GET"),
     ):
         response = preflight(client, path, method)

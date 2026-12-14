@@ -60,6 +60,7 @@ from billing.services.constants import (
     AUDIT_TRANSFER_COLLECTED,
     AUDIT_TRANSFER_DECLINED,
     AUDIT_TRANSFER_OFFERED,
+    AUDIT_TRANSFER_RESENT,
     EXT_PENDING,
     OUTCOME_ABORTED,
     OUTCOME_SUCCEEDED,
@@ -463,6 +464,15 @@ def _is_admin_member(entity_id, user_id) -> bool:
     return role is not None and role_at_least(role, Role.ADMIN.value)
 
 
+def recipient_email(offer) -> str:
+    """The address the offer went to: the person's, or - before an invitee has an account -
+    the invitation's. The pending panel says it beside their name."""
+    if offer.to_user_id:
+        return (getattr(store._by_pk(User, offer.to_user_id), "email", None) or "").strip()
+    invitation = store._by_pk(Invitation, offer.invitation_id) if offer.invitation_id else None
+    return (getattr(invitation, "email", None) or "").strip()
+
+
 def _recipient_name(offer) -> str:
     """Who the offer went to: the person, or - before an invitee has an account - the
     address the invitation went to."""
@@ -716,6 +726,27 @@ def cancel_transfer(user_id, transfer_id) -> tuple[bool, str]:
         store.close_invitation(offer.invitation_id, "revoked")
     _record(offer, AUDIT_TRANSFER_CANCELLED, actor=user_id, outcome=OUTCOME_ABORTED)
     return True, "The handover request has been withdrawn."
+
+
+def resend_transfer(user_id, transfer_id) -> tuple[bool, str]:
+    """Send the request email again - 07-C's *Resend request* (the owner, 2026-12-14).
+
+    The same email, to the same person (an invitee at the invited address, with the
+    invitation's link), as often as the payer who asked likes: no limit, the owner's answer.
+    NOTHING ON THE OFFER CHANGES - its deadline (``expires_at``) and the day it was sent stay
+    as they were. The guards are ``cancel_transfer``'s: open, theirs, and not mid-charge.
+    """
+    offer = store._by_pk(SubscriptionTransfer, transfer_id)
+    if offer is None or offer.status not in OPEN_STATUSES:
+        return False, "That handover isn't open any more."
+    if str(offer.from_user_id) != str(user_id):
+        return False, "Only the person who started this handover can resend it."
+    if offer.status != STATUS_PENDING:
+        return False, "That handover is already being processed."
+
+    _record(offer, AUDIT_TRANSFER_RESENT, actor=user_id, outcome=OUTCOME_SUCCEEDED)
+    _notify(offer, "requested", resend=True)
+    return True, "The handover request has been sent again."
 
 
 def _decline(offer, user_id) -> tuple[bool, str, dict | None]:
@@ -1759,8 +1790,11 @@ def _expire_lapsed(now, *, limit=None) -> list:
 # --- helpers ---------------------------------------------------------------------------
 
 
-def _notify(offer, kind: str) -> None:
+def _notify(offer, kind: str, *, resend: bool = False) -> None:
     """Send the handover email. ALWAYS after the commit it reports.
+
+    ``resend``: the payer's *Resend request* - the same email under a key of its own, so
+    the log's dedupe does not swallow it.
 
     ``notify`` commits twice of its own — it claims a dedupe row before sending and
     settles it after — so calling it mid-transaction publishes a half-finished flip and
@@ -1830,7 +1864,11 @@ def _notify(offer, kind: str) -> None:
             # and must send, where an entity-scoped key would swallow it. The trial keys
             # used to make exactly that mistake — which is why a transferred entity's
             # trial warning could never reach its new payer — and now carry the payer too.
-            dedupe_key=f"transfer-{offer.id}-{kind}",
+            dedupe_key=(
+                f"transfer-{offer.id}-{kind}-resend-{_uuid()}"
+                if resend
+                else f"transfer-{offer.id}-{kind}"
+            ),
             context={
                 "entity_id": offer.entity_id,
                 "entity_name": getattr(entity, "name", None) or "your entity",

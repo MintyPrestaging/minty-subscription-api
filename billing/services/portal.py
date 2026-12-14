@@ -576,6 +576,12 @@ def build_payer_subscriptions(
         by_entity.setdefault(str(row.entity_id), {})[
             (row.function_code or "").upper()
         ] = row
+    # The payer's companies may also hold a module nobody pays for yet - a trial started (it
+    # establishes no payer) and left to lapse before the other module was bought (M63). Read
+    # every row of those companies once; the payer's own row wins for a module that has one.
+    if by_entity:
+        for row in sub_store.module_rows_for_entities(list(by_entity)):
+            by_entity[str(row.entity_id)].setdefault((row.function_code or "").upper(), row)
 
     # The companies the viewer is a member of. Added AFTER the payer's own,
     # and never over them: an entity that reaches both halves is the viewer's to manage,
@@ -945,6 +951,8 @@ def build_subscriber_options(user_id, entity_id) -> dict | None:
                 "to_user_id": pending.to_user_id,
                 # Named here: an invitee (invite + transfer) is on no list until they join.
                 "to_name": transfers._recipient_name(pending),
+                # Their address, said beside the name (07-C, the owner 2026-12-14).
+                "to_email": transfers.recipient_email(pending),
                 "status": pending.status,
                 "since": pending.created_at,
             }

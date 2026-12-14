@@ -720,6 +720,27 @@
         ]
       }
     },
+    "/api/me/subscriptions/transfer/resend": {
+      "post": {
+        "description": "Body: ``{transfer}``. 07-C's *Resend request* (the owner, 2026-12-14): the same email\nagain, no limit; the offer's deadline stays. Only the person who asked, while it is\npending (``transfers.resend_transfer``).",
+        "operationId": "billing_api_me_my_transfer_resend",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "SelfBearerAuth": []
+          }
+        ],
+        "summary": "Send a handover request email again",
+        "tags": [
+          "Payer portal"
+        ]
+      }
+    },
     "/api/me/subscriptions/transfer/respond": {
       "post": {
         "description": "Body: ``{transfer, accept, codes?, billing_group_id?}``. THE ONE ROUTE HERE THAT MOVES\nMONEY, and re-entrant: called twice it adopts the invoice already paid under the offer's key\nrather than raising a second one, so a double-click or a retry after a timeout costs nothing.\n\n``codes`` is the modules being taken on (07-D \"Choose Modules\"); anything the company has and\nthe list does not name is cancelled as part of accepting. OMITTED MEANS ALL OF THEM, which is\nwhat every caller written before the screen offered a choice sends — the field is additive\nand an older client keeps working unchanged.\n\n``billing_group_id`` is the caller's own billing account the company will be billed by; its\ncard is nominated for the company on accept. Someone else's account is refused (422 \"That\nbilling account couldn't be found.\"). Omitted with no nomination already in place, an\naccept that has anything to charge is refused (422 \"Add a payment method before taking over\nthe billing.\") — the account default is never used.",
