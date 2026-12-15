@@ -382,6 +382,7 @@ def _install(monkeypatch, world):
     )
     monkeypatch.setattr(store, "pending_extensions_for_payer", lambda uid: [])
     monkeypatch.setattr(store, "entities_awaiting_handover", lambda uid, period: set())
+    monkeypatch.setattr(store, "handovers_in_period", lambda uid, period, group_id=None: [])
     monkeypatch.setattr(store, "handover_owed", lambda group, now: False)
     monkeypatch.setattr(store, "mark_extensions_invoiced", lambda ids: 0)
     monkeypatch.setattr(store, "invoice_for_key", world.invoice_for_key)

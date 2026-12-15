@@ -277,6 +277,11 @@ def build_renewal(
                         plan.amount))
 
     extensions = _pending_extension_lines(user_id, names, group_id=group_id)
+    # A company handed over to this payer whose first charge is parked inside this period
+    # rides it as one prorated line (the owner, 2026-12-15) - never as a full one, which
+    # ``entities_awaiting_handover`` already kept off.
+    handovers = _handover_lines(user_id, period, group_id=group_id)
+    extensions = handovers + extensions
     if not entries and not extensions:
         return None
 
@@ -296,6 +301,49 @@ def build_renewal(
         period=invoice.period,
         lines=invoice.lines + tuple(extensions),
     )
+
+
+def _handover_lines(user_id, period: Period, *, group_id=None) -> list[Line]:
+    """One line per handover whose parked first charge falls inside ``period``
+    (``store.handovers_in_period``): the days from where the outgoing payer's money ran out
+    (``collect_at``) to the period's end, prorated (the owner, 2026-12-15).
+
+    Case 1 of the handover rule. The old payer paid the company up to ``collect_at``, which
+    is on or after this payer's billing date, so nothing was charged at accept, and the
+    renewal they already get carries the rest of the period - no invoice of its own. Priced
+    by ``changes.build_change`` from an empty set, the same join the handover's own charge
+    used (``checkout._transfer_invoice``), so the screen's quote and this line agree.
+
+    Skipped, and left to ``transfers.collect_due``, when the company has changed hands again
+    (it abandons the charge) or nothing on it bills forward any more.
+    """
+    from billing.services import changes, transfers
+
+    offers = store.handovers_in_period(user_id, period, group_id)
+    if not offers:
+        return []
+    names = _entity_names([o.entity_id for o in offers])
+    lines: list[Line] = []
+    for offer in offers:
+        entity_id = str(offer.entity_id)
+        payer = store.payer_for_entity(entity_id)
+        if payer is not None and str(payer) != str(user_id):
+            continue
+        codes = transfers._billable_codes(entity_id)
+        if not codes:
+            continue
+        invoice = changes.build_change(
+            entity_id, names.get(entity_id, entity_id), set(), codes, period,
+            store._as_utc(offer.collect_at),
+        )
+        if invoice is None:
+            logger.error(
+                "renewal: could not price the handover line for entity {} ({}); left off",
+                entity_id, ",".join(sorted(codes)),
+            )
+            continue
+        lines.extend(invoice.lines)
+    return lines
 
 
 def _extension_product(code) -> str:
@@ -783,10 +831,47 @@ def _renew_one_group(account, group, paid_through, now, issue) -> dict[str, list
                                      extension_ids, now)
     except Exception as exc:
         _charge_failed(out, group, key, entry, now, exc)
+        _close_handovers(user_id, group, period, key)
         return out
     if result is not None:
         _record_charge(out, group, period, entry, extension_ids, result, how, now)
+    _close_handovers(user_id, group, period, key)
     return out
+
+
+def _close_handovers(user_id, group, period, key) -> None:
+    """Close the parked handovers this period's invoice CARRIES (``_handover_lines``).
+
+    Closed once the invoice carrying them is RAISED - paid, open or void - the extensions'
+    rule (``_record_charge``): an unpaid renewal is chased by dunning, handover line and
+    all, and leaving the handover parked would charge the same days again on its own.
+    Only a line actually on the recorded invoice counts: one raised before the handover was
+    parked (or before this rule) does not carry it, and ``transfers.collect_due`` still
+    collects that one. A draft is not raised yet; the next pass finishes it and closes then.
+    Never raises - the next pass meets the invoice again.
+    """
+    from billing.services import transfers
+
+    try:
+        offers = store.handovers_in_period(user_id, period, group.id)
+        if not offers:
+            return
+        record = store.invoice_for_key(key)
+        if record is None or not record.external_id or record.status == "draft":
+            return
+        carried = {
+            str(line.entity_id): line
+            for line in store.invoice_lines(record.id)
+            if line.kind == "remaining"
+        }
+        for offer in offers:
+            line = carried.get(str(offer.entity_id))
+            if line is not None:
+                transfers.close_on_renewal(offer, record, line, period)
+    except Exception:
+        logger.exception(
+            "renewal: could not close the handovers carried by {} on group {}", key, group.id
+        )
 
 
 def _charge_period(out, account, group, period, key, invoice, entry, extension_ids, now):

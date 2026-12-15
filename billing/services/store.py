@@ -624,8 +624,9 @@ def paid_through_for_entity(entity_id) -> datetime | None:
     day - so until then the company is paid through ``collect_at`` whatever the new card
     says. On a card that has never been charged that date is NULL, and reading it alone
     switched the company off the moment the handover was accepted. The card's own date is
-    left alone: it is what ``due_renewals`` renews from, and the parked window is collected
-    by ``transfers.collect_due``, not by a renewal (``entities_awaiting_handover``).
+    left alone: it is what ``due_renewals`` renews from, and the parked window is billed as
+    its own line (``handovers_in_period``), never as a full renewal line
+    (``entities_awaiting_handover``).
     """
     group = billing_group_for_entity(entity_id)
     if group is None:
@@ -640,12 +641,14 @@ def renewal_date_for_entity(entity_id) -> datetime | None:
     """The date THIS company next renews: its current subscriber's billing date.
 
     The same as ``paid_through_for_entity`` except between a handover and its first charge.
-    That charge is taken on the old subscriber's paid-up date (``collect_at``) and runs to
-    the new subscriber's next billing date (``checkout._transfer_invoice``), and from then on
-    the company renews with their billing account. So the date the customer is told is that
-    billing date, not the paid-up one (user, 2026-12-11). Access and the first charge keep
-    reading the paid-up date. With no cycle yet the first charge anchors the subscriber at
-    the paid-up date itself, so that is their billing date.
+    On a card that renews, that charge is a line on the renewal of the period containing the
+    old subscriber's paid-up date (``collect_at``; the owner, 2026-12-15), so the date told is
+    that renewal's. Otherwise (a card that has never collected, or that period already
+    renewed without it) the charge is taken on the paid-up date and runs to the new
+    subscriber's next billing date (``checkout._transfer_invoice``), and that billing date is
+    the one told, not the paid-up one (user, 2026-12-11). Access keeps reading the paid-up
+    date. With no cycle yet the first charge anchors the subscriber at the paid-up date
+    itself, so that is their billing date.
     """
     group = billing_group_for_entity(entity_id)
     if group is None:
@@ -656,6 +659,12 @@ def renewal_date_for_entity(entity_id) -> datetime | None:
     anchor, _currency = billing_cycle_for_user(group.payer_user_id)
     if anchor is None:
         return parked
+    # On a card that renews, the renewal of the period containing the parked date carries
+    # the window as a line (the owner, 2026-12-15; ``renewals._handover_lines``) - so while
+    # that renewal is still to come, it is the company's billing date.
+    carrying = period_containing(_as_utc(anchor), parked)
+    if group.paid_through is not None and _as_utc(group.paid_through) <= carrying.start:
+        return carrying.start
     return period_containing(_as_utc(anchor), parked - timedelta(microseconds=1)).end
 
 
@@ -706,8 +715,10 @@ def entities_awaiting_handover(user_id, period) -> set[str]:
     """Companies handed to this payer whose parked first charge falls in or after ``period``:
     the renewal must leave them off (``renewals.billable_codes_by_entity``).
 
-    The window from ``collect_at`` is billed by ``transfers.collect_due`` on that day, and the
-    days before it were paid by the previous payer. A renewal of the new payer's card before
+    The window from ``collect_at`` is billed as its own prorated line - on the renewal of the
+    period containing it (``handovers_in_period``; the owner, 2026-12-15), or by
+    ``transfers.collect_due`` on that day where no renewal can carry it - and the days before
+    it were paid by the previous payer. A renewal of the new payer's card before
     then billed the company for both - the old payer's days once more, and the window again
     when the collection took it. Only a charge date at or after the period's start keeps it
     off: a later period than the one the parked window starts in is billed as normal, so a
@@ -722,6 +733,25 @@ def entities_awaiting_handover(user_id, period) -> set[str]:
     return {
         str(row.entity_id) for row in rows if _as_utc(row.collect_at) >= period.start
     }
+
+
+def handovers_in_period(user_id, period, group_id=None) -> list[SubscriptionTransfer]:
+    """Handovers to this payer whose parked first charge falls INSIDE ``period``
+    (``period.start <= collect_at < period.end``): the renewal of that period carries a
+    prorated line for each, from ``collect_at`` to the period's end (the owner, 2026-12-15;
+    ``renewals._handover_lines``). ``group_id`` narrows it to the companies on that card.
+
+    Compared in Python, as ``entities_awaiting_handover`` is, for the same naive-datetime reason.
+    """
+    rows = SubscriptionTransfer.objects.filter(
+        to_user_id=str(user_id), collect_at__isnull=False
+    ).order_by("collect_at")
+    in_group = entity_ids_in_group(group_id) if group_id else None
+    return [
+        row for row in rows
+        if period.start <= _as_utc(row.collect_at) < period.end
+        and (in_group is None or str(row.entity_id) in in_group)
+    ]
 
 
 def pending_extensions_for_payer(user_id) -> list[EntityModuleSubscription]:

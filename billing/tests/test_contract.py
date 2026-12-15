@@ -52,11 +52,14 @@ FLASK_PORTAL_PATHS = {
 #: ``subscriptions/transfers/{transfer_id}/company`` is the offered company's module page,
 #: read by the offer's recipient before they are a member (re-test 2026-12-14).
 #: ``subscriptions/transfer/resend`` is 07-C's "Resend request" (the owner, 2026-12-14).
+#: ``subscriptions/transfers/{transfer_id}/quote`` is the accept screen's charge - amount, days
+#: and when (the owner, 2026-12-15): Flask quoted no handover.
 ADDED_PORTAL_PATHS = {
     "/subscriptions/transfer/seen",
     "/subscriptions/transfer/resend",
     "/subscriptions/transfer/invite",
     "/subscriptions/transfers/{transfer_id}/company",
+    "/subscriptions/transfers/{transfer_id}/quote",
     "/billing/accounts",
     "/billing/accounts/update",
     "/billing/accounts/default-card",
@@ -114,8 +117,8 @@ def test_the_portal_carries_flasks_paths_less_invite_admin():
     # Every one of Flask's is still here, but invite-admin (replaced 2026-12-12, by the owner).
     assert FLASK_PORTAL_PATHS <= served
     assert "/subscriptions/invite-admin" not in served
-    # Flask's fifteen operations kept plus the ten added paths (one operation each).
-    assert len(ME_ROUTES) == 26
+    # Flask's fifteen operations kept plus the twelve added paths (one operation each).
+    assert len(ME_ROUTES) == 27
     assert ("GET", "/billing/entity-payment-method") in ME_ROUTES
     assert ("POST", "/billing/entity-payment-method") in ME_ROUTES
 

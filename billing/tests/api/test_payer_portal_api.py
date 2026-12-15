@@ -709,3 +709,47 @@ def test_the_recipient_reads_the_company_without_being_a_member(client, user, en
     assert page["can_manage_modules"] is False
     assert asked == [(str(user.id), "7a17ffe4-0000-4000-8000-00000000000a")]
     assert response["Access-Control-Allow-Origin"] == ORIGIN
+
+
+# --- The accept screen's charge (the owner, 2026-12-15) ------------------------------------
+
+QUOTE = "/api/me/subscriptions/transfers/7a17ffe4-0000-4000-8000-00000000000a/quote"
+
+
+def test_the_quote_needs_a_bearer(client):
+    assert client.get(QUOTE).status_code == 401
+
+
+def test_a_quote_for_an_offer_that_is_not_the_callers_is_a_404(client, user, monkeypatch):
+    from billing.services import transfers
+
+    monkeypatch.setattr(transfers, "quote_for_offer", lambda *_a, **_k: (False, None))
+
+    response = client.get(QUOTE, HTTP_ORIGIN=ORIGIN, **bearer(user))
+
+    assert response.status_code == 404
+    assert response.json() == {"error": "That handover isn't open any more."}
+
+
+def test_the_quote_is_priced_on_the_ticked_modules_and_the_chosen_account(
+    client, user, monkeypatch
+):
+    from billing.services import transfers
+
+    asked = []
+
+    def _quote(uid, tid, *, codes=None, billing_group_id=None):
+        asked.append((str(uid), tid, codes, billing_group_id))
+        return True, {"amount": 18065, "currency": "HKD", "charge_when": "renewal"}
+
+    monkeypatch.setattr(transfers, "quote_for_offer", _quote)
+
+    response = client.get(
+        f"{QUOTE}?codes=PAYMENT_REQUEST,PETTY_CASH&billing_group_id=g1",
+        HTTP_ORIGIN=ORIGIN, **bearer(user),
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["quote"]["charge_when"] == "renewal"
+    assert asked == [(str(user.id), "7a17ffe4-0000-4000-8000-00000000000a",
+                      ["PAYMENT_REQUEST", "PETTY_CASH"], "g1")]

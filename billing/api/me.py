@@ -51,6 +51,7 @@ ROUTES = (
     ("POST", "/subscriptions/transfer/resend"),
     ("GET", "/subscriptions/transfers"),
     ("GET", "/subscriptions/transfers/{transfer_id}/company"),  # the offered company, read by its recipient
+    ("GET", "/subscriptions/transfers/{transfer_id}/quote"),  # the accept screen's charge and when (2026-12-15)
     ("GET", "/invoices"),
     ("GET", "/invoices/{invoice_id}/breakdown"),  # 08-B's "Billing Breakdown" (Flask had none)
     ("GET", "/invoices/{invoice_id}/pdf"),  # 08-B's "Invoice PDF", Figma 09-A (Flask had none)
@@ -332,6 +333,35 @@ def my_offered_company(request, transfer_id: str):
     except Exception:
         logger.exception("offered company {} failed for user {}", transfer_id, uid)
         return error("Could not load that company.", 500)
+
+
+@me_router.get(
+    "/subscriptions/transfers/{transfer_id}/quote",
+    summary="What accepting a handover offered to the caller charges, and when",
+)
+def my_transfer_quote(request, transfer_id: str):
+    """Query params: ``codes`` (comma-separated modules ticked; omitted = all) and
+    ``billing_group_id`` (the caller's account chosen). The accept screen's figure (the owner,
+    2026-12-15): the amount, the days it covers and WHEN it is charged - at accept, on the
+    caller's renewal, or on the old payer's paid-up date (``transfers.charge_timing``, the
+    accept's own rule). Read-only. Open offers to the caller only, and only their own account;
+    anything else is 404, the same as a missing offer."""
+    from billing.services import transfers
+
+    uid = user_id(request)
+    raw = request.GET.get("codes")
+    codes = None if raw is None else [c for c in raw.split(",") if c.strip()]
+    try:
+        found, quote = transfers.quote_for_offer(
+            uid, transfer_id, codes=codes,
+            billing_group_id=(request.GET.get("billing_group_id") or "").strip() or None,
+        )
+    except Exception:
+        logger.exception("transfer quote {} failed for user {}", transfer_id, uid)
+        return error("Could not work out that charge.", 500)
+    if not found:
+        return error("That handover isn't open any more.", 404)
+    return respond({"quote": quote})
 
 
 # --- The invoices tab -----------------------------------------------------------------

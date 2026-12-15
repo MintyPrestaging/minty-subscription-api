@@ -835,6 +835,37 @@
         ]
       }
     },
+    "/api/me/subscriptions/transfers/{transfer_id}/quote": {
+      "get": {
+        "description": "Query params: ``codes`` (comma-separated modules ticked; omitted = all) and\n``billing_group_id`` (the caller's account chosen). The accept screen's figure (the owner,\n2026-12-15): the amount, the days it covers and WHEN it is charged - at accept, on the\ncaller's renewal, or on the old payer's paid-up date (``transfers.charge_timing``, the\naccept's own rule). Read-only. Open offers to the caller only, and only their own account;\nanything else is 404, the same as a missing offer.",
+        "operationId": "billing_api_me_my_transfer_quote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "SelfBearerAuth": []
+          }
+        ],
+        "summary": "What accepting a handover offered to the caller charges, and when",
+        "tags": [
+          "Payer portal"
+        ]
+      }
+    },
     "/api/onboarding/billing/accounts": {
       "get": {
         "description": "GET -> ``{accounts: [{id, billing_email, billing_company, default_id, cards[]}], …}``.\nPOST ``{payment_method, billing_email?, billing_company?}`` opens an account on a card the\npayer already holds (ownership proven first); it authorises nothing.",

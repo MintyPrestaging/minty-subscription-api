@@ -665,6 +665,73 @@ def test_the_handover_instant_is_read_at_accept_not_quoted_at_offer(db_session, 
     assert transfers._aware(offer.collect_at) == moved
 
 
+def _billed_on(monkeypatch, calls, anchor, card_paid_through):
+    """The incoming payer has a cycle (anchored at ``anchor``) and their card has collected
+    up to ``card_paid_through`` - the case the 2026-12-15 rule splits on."""
+    from billing.services import store
+
+    monkeypatch.setattr(store, "billing_cycle_for_user", lambda uid: (anchor, "hkd"))
+    store.set_group_paid_through(calls["group"], card_paid_through)
+
+
+def test_paid_after_the_next_billing_date_takes_nothing_and_is_left_to_the_renewal(
+    db_session, monkeypatch
+):
+    """Case 1 (the owner, 2026-12-15): B is billed on the 1st, so the next billing date is
+    1 Sept; A paid to 12 Sept. Nothing now - B's 1 Sept renewal carries 12 Sept - 1 Oct."""
+    transfers, calls = _wire(monkeypatch, db_session)
+    _billed_on(monkeypatch, calls, datetime(2027, 8, 1, tzinfo=UTC),
+               datetime(2027, 9, 1, tzinfo=UTC))
+    offer = _offer(db_session, transfers)
+
+    ok, _msg, _result = transfers.respond_to_transfer(NEW, offer.id, accept=True)
+    offer.refresh_from_db()
+
+    assert ok is True
+    assert calls["charges"] == []
+    assert transfers._aware(offer.collect_at) == PAID_THROUGH
+    assert offer.status == "accepted"
+
+
+def test_paid_before_the_next_billing_date_is_charged_at_accept_from_the_paid_up_date(
+    db_session, monkeypatch
+):
+    """Case 2: B is billed on the 15th, so the next billing date is 15 Sept; A paid to 12 Sept.
+    Charged now, without asking again, for 12 Sept -> 15 Sept."""
+    transfers, calls = _wire(monkeypatch, db_session)
+    _billed_on(monkeypatch, calls, datetime(2027, 8, 15, tzinfo=UTC),
+               datetime(2027, 9, 15, tzinfo=UTC))
+    offer = _offer(db_session, transfers)
+
+    ok, _msg, result = transfers.respond_to_transfer(NEW, offer.id, accept=True)
+    offer.refresh_from_db()
+
+    assert ok is True
+    assert [c["at"] for c in calls["charges"]] == [PAID_THROUGH]
+    assert calls["charges"][0]["keep_open"] is False, "a decline is shown, not chased"
+    assert offer.collect_at is None
+    assert offer.status == "accepted"
+    assert result["invoice_id"] == "in_1"
+
+
+def test_a_card_that_has_never_collected_is_still_charged_on_the_paid_up_date(
+    db_session, monkeypatch
+):
+    """No renewal reaches a card with no ``paid_through``: parked for ``collect_due``."""
+    from billing.services import store
+
+    transfers, calls = _wire(monkeypatch, db_session)
+    monkeypatch.setattr(store, "billing_cycle_for_user",
+                        lambda uid: (datetime(2027, 8, 1, tzinfo=UTC), "hkd"))
+    offer = _offer(db_session, transfers)
+
+    transfers.respond_to_transfer(NEW, offer.id, accept=True)
+    offer.refresh_from_db()
+
+    assert calls["charges"] == []
+    assert transfers._aware(offer.collect_at) == PAID_THROUGH
+
+
 def test_a_decline_leaves_the_company_where_it_was(db_session, monkeypatch):
     transfers, calls = _wire(
         monkeypatch, db_session, paid_through=LAPSED,

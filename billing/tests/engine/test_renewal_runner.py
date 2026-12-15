@@ -146,6 +146,7 @@ def _wire(monkeypatch, *, accounts=None, rows=None, plan=_Plan(), issued=None,
     monkeypatch.setattr(store, "billing_plan_for_codes", lambda codes: plan)
     # Handovers whose first charge is parked; none unless a test says otherwise.
     monkeypatch.setattr(store, "entities_awaiting_handover", lambda uid, period: set())
+    monkeypatch.setattr(store, "handovers_in_period", lambda uid, period, group_id=None: [])
     # Cancel-extensions owed but not yet collected; none unless a test says otherwise.
     monkeypatch.setattr(
         store, "pending_extensions_for_payer", lambda uid: extensions or []
@@ -1052,9 +1053,9 @@ def test_a_claim_reaching_into_the_period_is_not_billed_again(monkeypatch):
 
 def test_a_parked_handover_is_left_off_the_renewal_and_the_card_is_not_advanced(monkeypatch):
     """The company was handed over with its first charge PARKED for a day inside this period:
-    that window is the handover's own collection to take, and the days before it were the old
-    payer's. Billed here too, the new payer paid both twice over. Left off, the card is still
-    due - never advanced past a window nobody has paid for yet."""
+    its FULL line stays off - the days before that day were the old payer's. The window itself
+    rides as its own prorated line (``_handover_lines``, none here; the owner, 2026-12-15).
+    Left off, the card is still due - never advanced past a window nobody has paid for yet."""
     from billing.services import store
 
     renewals, calls = _wire(monkeypatch)

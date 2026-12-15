@@ -124,6 +124,47 @@ def _aware(value: datetime | None) -> datetime | None:
     return value
 
 
+# WHEN the incoming payer pays for the days after the old payer's money runs out (the owner,
+# 2026-12-15). The window and the amount are the same in every case - from the paid-up date to
+# the end of the incoming payer's period that contains it; only the day and the invoice move.
+#: At accept: the paid-up date falls before the incoming payer's next billing date (or has
+#: already passed), so the window ends on that date and is charged at once.
+CHARGE_NOW = "now"
+#: On the incoming payer's renewal: the paid-up date is on or after their next billing date,
+#: so nothing is charged at accept and the renewal of the period containing it carries a
+#: prorated line for the company (``renewals._handover_lines``).
+CHARGE_ON_RENEWAL = "renewal"
+#: On the paid-up date itself: the incoming payer has no billing cycle (or the card chosen
+#: has never collected), so no renewal can carry it - ``collect_due`` takes it that day.
+CHARGE_ON_PAID_THROUGH = "paid_through"
+
+
+def charge_timing(to_user_id, at: datetime, now: datetime, *, group=None) -> tuple[str, datetime]:
+    """``(when, charge_on)`` for a handover whose old payer is paid up to ``at``.
+
+    One answer for the accept (``_accept``) and the screen (``quote_transfer``), so what the
+    screen says and what happens cannot drift apart.
+
+    ``group`` is the incoming payer's card for the company, when one is known. A card that has
+    never collected is skipped by ``renewals.due_renewals``, so no renewal would carry the
+    window and it is collected on the paid-up date instead.
+    """
+    from billing.services.billing import period_containing
+
+    if at <= now:
+        return CHARGE_NOW, now
+    anchor, _currency = store.billing_cycle_for_user(to_user_id)
+    anchor = _aware(anchor)
+    if anchor is None:
+        return CHARGE_ON_PAID_THROUGH, at
+    next_billing = period_containing(anchor, now).end
+    if at < next_billing:
+        return CHARGE_NOW, now
+    if group is not None and group.paid_through is None:
+        return CHARGE_ON_PAID_THROUGH, at
+    return CHARGE_ON_RENEWAL, period_containing(anchor, at).start
+
+
 # --- refusals -------------------------------------------------------------------
 
 
@@ -393,6 +434,26 @@ def offered_entity(user_id, transfer_id):
     return store._by_pk(Entity, offer.entity_id)
 
 
+def quote_for_offer(user_id, transfer_id, *, codes=None, billing_group_id=None):
+    """``(found, quote)`` for the accept screen: the offer must be open and the caller's
+    (``offered_entity``), and ``billing_group_id`` the caller's own account
+    (``payment_methods.account_of``) - anything else is ``(False, None)``, answered like a
+    missing offer. ``quote`` is ``quote_transfer`` priced on the ticked ``codes`` against
+    that account, or None when nothing ticked is charged for (trials only)."""
+    from billing.services import payment_methods
+
+    entity = offered_entity(user_id, transfer_id)
+    if entity is None:
+        return False, None
+    group = None
+    if billing_group_id:
+        try:
+            group = payment_methods.account_of(user_id, billing_group_id)
+        except payment_methods.PaymentMethodError:
+            return False, None
+    return True, quote_transfer(entity.id, to_user_id=user_id, codes=codes, group=group)
+
+
 def incoming_transfers_payload(user_id) -> list[dict]:
     """Offers addressed to this user, shaped for the portal inbox.
 
@@ -491,27 +552,41 @@ def _display_name(person) -> str:
     return full or getattr(person, "username", None) or "an admin"
 
 
-def quote_transfer(entity_id, *, to_user_id, at=None) -> dict | None:
-    """What taking this company over would cost, for the accept screen.
+def quote_transfer(entity_id, *, to_user_id, at=None, codes=None, group=None) -> dict | None:
+    """What taking this company over would cost, and WHEN it is charged, for the accept screen.
 
     ``at`` defaults to the outgoing payer's ``paid_through`` — the instant their money
     stops covering the entity. An ESTIMATE while the offer is open: that date advances on
     every successful renewal, so it is re-read at accept and this figure is not trusted.
+
+    ``codes`` narrows it to the modules ticked (billing forward only, as the accept prices),
+    and ``group`` is the billing account chosen - both as ``_accept`` reads them. Adds
+    ``charge_when`` (``CHARGE_NOW`` / ``CHARGE_ON_RENEWAL`` / ``CHARGE_ON_PAID_THROUGH``) and
+    ``charge_on`` from ``charge_timing``, the accept's own rule.
     """
     from billing.services import checkout
 
+    now = clock.now()
     payer = store.payer_for_entity(entity_id)
     if at is None:
         # What the OUTGOING payer's money covers for THIS company — the card it is billed
         # on, not the account, which cannot answer for two cards at once.
-        at = store.paid_through_for_entity(entity_id) if payer else None
+        at = _aware(store.paid_through_for_entity(entity_id)) if payer else None
     if at is None:
-        at = clock.now()
+        at = now
 
-    codes = _billable_codes(entity_id)
-    if not codes:
+    billable = _billable_codes(entity_id)
+    if codes is not None:
+        billable &= {str(c).strip().upper() for c in codes if str(c).strip()}
+    if not billable:
         return None
-    return checkout.quote_transfer_charge(entity_id, to_user_id, codes, at=at)
+    quote = checkout.quote_transfer_charge(entity_id, to_user_id, billable, at=at)
+    if quote is None:
+        return None
+    if group is None and to_user_id:
+        group = store.billing_group_for_entity(entity_id, to_user_id)
+    when, charge_on = charge_timing(to_user_id, at, now, group=group)
+    return {**quote, "charge_when": when, "charge_on": charge_on}
 
 
 def _billable_codes(entity_id) -> set[str]:
@@ -1045,16 +1120,18 @@ def _accept(
             "Add a card before taking over the billing.",
         ), None
 
-    # NOTHING IS CHARGED FOR DAYS THAT HAVE NOT STARTED YET.
+    # WHEN THE WINDOW IS CHARGED (the owner, 2026-12-15; ``charge_timing``). The window is
+    # always the same - from where the outgoing payer's money runs out (``at``) to the end of
+    # the incoming payer's period containing it - and so is the amount:
     #
-    # ``at`` is where the outgoing payer's money runs out, and it is normally in the
-    # FUTURE — they have bought days nobody has used. Charging here asked the incoming
-    # payer for money weeks before the thing it pays for began: accepted on 24
-    # September, "HKD 245.16 for 18 Oct to 6 Nov", taken today. A handover takes no
-    # money.
+    # * ``at`` BEFORE their next billing date: charged here, at once, below - the window ends
+    #   on that date, and from it the company renews with their other companies;
+    # * ``at`` ON OR AFTER it: nothing now. The renewal of the period containing ``at``
+    #   carries a prorated line for it (``renewals._handover_lines``), parked on ``collect_at``;
+    # * no cycle yet (or a card that has never collected): parked too, and ``collect_due``
+    #   takes it on ``at`` - the incoming payer's cycle then starts there.
     #
-    # The window and the amount do not change. Only the DAY moves, to the start of the
-    # window itself, where ``collect_due`` takes it. The handover still COMPLETES here —
+    # Parked, the handover still COMPLETES here —
     # the payer flips, consent is recorded, the old payer stops being liable — because
     # who owns the company and who has paid for it were never the same question. That is
     # also why this sits AFTER the card: the nomination is part of taking a company on,
@@ -1066,9 +1143,12 @@ def _accept(
     # suppresses the new payer's renewal for every period that claim covers. Left set,
     # the company would run free AND be marked paid for — an absence with no invoice to
     # notice it by. Leaving it NULL is also what keeps the deferral collectable: the
-    # card's ``paid_through`` is untouched, so ``due_renewals`` cannot reach this company
-    # first, and the collection below is the only thing that will ever bill it.
-    if at > now:
+    # renewal leaves the company's full line off every period starting at or before
+    # ``collect_at`` (``store.entities_awaiting_handover``), and only the handover's own
+    # line - on the renewal, or ``collect_due``'s invoice - bills the window.
+    card = group or store.billing_group_for_entity(entity_id, offer.to_user_id)
+    when, _charge_on = charge_timing(offer.to_user_id, at, now, group=card)
+    if when != CHARGE_NOW:
         # One step or none, as above: a failure joining them or moving the payer must not
         # leave the chosen account or a collection date behind on an offer still pending.
         try:
@@ -1088,9 +1168,9 @@ def _accept(
     if group is not None:
         store.nominate_group_for_entity(entity_id, offer.to_user_id, group.id, "transfer")
 
-    # Otherwise the window has already begun — the outgoing payer's money ran out before
-    # anybody got round to accepting — so these are days being used right now. There is
-    # no future date to defer to and they are owed, which is the path below.
+    # Charged now: the window ends on the incoming payer's next billing date - or has
+    # already begun, the outgoing payer's money having run out before anybody got round to
+    # accepting, so these are days being used right now.
 
     # --- the journal write, committed BEFORE the external call ----------------------
     # Same shape as ``notify._claim``: a process that dies between the two must leave a
@@ -1408,6 +1488,12 @@ def _collect_one(offer, due, now, checkout) -> tuple[str, dict] | None:
     customer_id = store.customer_id_for_user(to_user_id)
     group = store.billing_group_for_entity(entity_id, to_user_id)
 
+    # THE RENEWAL'S, NOT OURS (the owner, 2026-12-15): the incoming payer's renewal of the
+    # period containing ``due`` carries the window as a line of its own. Taking it here too
+    # would charge the same days twice.
+    if _left_to_the_renewal(offer, group, due, customer_id):
+        return None
+
     # As long as a declined renewal is chased, and no longer: the business does not chase a
     # debt past its grace (2026-08-11) - unless the last attempt was paid at the last moment.
     if now >= due + timedelta(days=policy.current().past_due_window_days):
@@ -1449,6 +1535,44 @@ def _collect_one(offer, due, now, checkout) -> tuple[str, dict] | None:
     if result.get("transient"):
         return _held(offer, group, now)
     return _declined(offer, group, now, result["reason"], invoice=result.get("invoice_id"))
+
+
+def _left_to_the_renewal(offer, group, due, customer_id) -> bool:
+    """Whether the incoming payer's renewal carries this parked window (``CHARGE_ON_RENEWAL``)
+    rather than ``collect_due``.
+
+    True while the renewal of the period containing ``due`` is still to come on a card that
+    renews (it carries the line then - ``renewals._handover_lines``), and when it has been
+    raised WITH the line (closed here too, should the renewal's own close have failed).
+    False - collect it here, as before - when the payer has no cycle, the card has never
+    collected (``due_renewals`` skips it), or that period's invoice was raised without the
+    line: a handover parked before this rule whose renewal had already gone out.
+    """
+    from billing.services import renewals
+    from billing.services.billing import period_containing
+
+    anchor, _currency = store.billing_cycle_for_user(offer.to_user_id)
+    anchor = _aware(anchor)
+    if anchor is None or group is None or group.paid_through is None:
+        return False
+    period = period_containing(anchor, due)
+    key = renewals.claimed_period_key(
+        renewals.period_key(offer.to_user_id, period, group.id), customer_id
+    )
+    record = store.invoice_for_key(key)
+    if record is None or not record.external_id or record.status == "draft":
+        return _aware(group.paid_through) <= period.start
+    line = next(
+        (
+            row for row in store.invoice_lines(record.id)
+            if str(row.entity_id) == str(offer.entity_id) and row.kind == "remaining"
+        ),
+        None,
+    )
+    if line is None:
+        return False
+    close_on_renewal(offer, record, line, period)
+    return True
 
 
 def _last_attempt_paid(offer):
@@ -1629,6 +1753,49 @@ def settle_paid_handover(invoice) -> None:
                 clock.now())
     except Exception:
         logger.exception("transfer: could not settle the handover paid as {}", key)
+
+
+def close_on_renewal(offer, record, line, period) -> bool:
+    """The incoming payer's RENEWAL carries this handover's window (``CHARGE_ON_RENEWAL``):
+    close the parked charge so ``collect_due`` never takes it on its own.
+
+    Called by ``renewals._close_handovers`` once the invoice carrying the line is raised.
+    Paid or not: from here the window is that invoice's, and a decline is chased by the
+    renewal's dunning with the company's line on it, exactly like the card's other
+    companies. So no ``billed_through`` claim is written either - none of them carry one,
+    and the card's ``paid_through`` (advanced only when the renewal is paid) is what the
+    company's access is read from once ``collect_at`` is cleared.
+
+    One conditional UPDATE, so two passes cannot close (and audit) it twice. Returns
+    whether this call closed it.
+    """
+    closed = SubscriptionTransfer.objects.filter(
+        id=offer.id, collect_at__isnull=False
+    ).update(
+        collect_at=None,
+        charge_invoice_id=record.external_id,
+        accepted_billed_through=period.end,
+        quoted_amount=int(line.amount),
+        quoted_currency=(record.currency or "").upper() or None,
+    )
+    if not closed:
+        return False
+    for code in sorted(_billable_codes(offer.entity_id)):
+        store.record_action(
+            entity_id=offer.entity_id,
+            function_code=code,
+            payer_user_id=offer.to_user_id,
+            action=AUDIT_TRANSFER_COLLECTED,
+            outcome=OUTCOME_SUCCEEDED,
+            actor_user_id=None,
+            note=(f"handover days from {_aware(offer.collect_at):%d %b %Y} put on the renewal "
+                  f"of {period.start:%d %b %Y} ({record.external_id})"),
+        )
+    logger.info(
+        "transfer: handover {} rides renewal invoice {} ({} from {})",
+        offer.id, record.external_id, line.amount, _aware(offer.collect_at),
+    )
+    return True
 
 
 def _entry(offer, reason: str, invoice=None) -> dict:
