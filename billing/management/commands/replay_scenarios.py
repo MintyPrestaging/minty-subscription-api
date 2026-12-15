@@ -39,7 +39,7 @@ Three of the shapes carry the bulk of the work:
                   Summary draws (40 of its 48 frames; ``UNREACHABLE_05A`` says why the
                   other ten are not here), each named for its frame and its state
                   ("M44 PC Active · PR Active"). Seven and a half weeks, and faithful
-                  for two to five days after the run: its suspended companies lapse then.
+                  for about eight days after the run: its suspended companies lapse then.
   the lifecycle   Scenario 1 — four companies living four months on one account: trials
                   that convert and trials that lapse, a module added mid-period,
                   cancellations, monthly renewals, and a card that starts declining and is
@@ -176,8 +176,8 @@ def _declines(spec: str) -> bool:
 #               later" — E1 and C1 exist to bill on precisely those days.
 #
 # Relevant lengths, from ``services.policy``: a trial is 30 days, a cancelled module keeps
-# access for 30, the past-due window is 7 and dunning retries on days 1, 3 and 5 (owner,
-# 2026-12-12; it was 15 and 1..13).
+# access for 30, the past-due window is 15 and dunning retries on days 1, 4, 7, 10 and 13
+# (owner, 2026-12-15; 7 and 1, 3, 5 from 2026-12-12; before that 15 and 1..13).
 
 def _end_of_run() -> datetime:
     """The last simulated day: today, at noon UTC. Every date hangs off this."""
@@ -307,10 +307,10 @@ EVENT_CODES = {
 # Every offset comes from the constants here, and the relations between them are
 # load-bearing. ``_check_catalogue`` asserts each relation at import instead of trusting
 # this comment to be kept true.
-ANCHOR_BUY = -33    # M44's two buys: the payer's FIRST charge, so its anchor. The renewal R
-                    # falls a calendar month later — between -5 and -2 with the month lengths
-                    # (-35 until the past-due window went to 7 days, 2026-12-12: R + 7 must
-                    # still lie ahead on the last day)
+ANCHOR_BUY = -35    # M44's two buys: the payer's FIRST charge, so its anchor. The renewal R
+                    # falls a calendar month later — between -7 and -4 with the month lengths
+                    # (-33 while the past-due window was 7 days, 2026-12-12 to 2026-12-15:
+                    # R + the window must still lie ahead on the last day)
 BOUGHT = -20        # an ordinary purchase: a mid-period change that joins the anchor's cycle
 RUNNING = -16       # a trial still running on the last day: it ends at +14 ("Trial Active")
 LAPSED = -50        # a trial that has run out: it ends at -20 and, with no consent, EXPIRES
@@ -322,8 +322,8 @@ CANCELLED = -15     # inside R's period, so access runs to max(R, -15 + 30) = +1
                     # design's own "Ends in 15 days". The extension rides R's invoice
 FAILING = -8        # onto the declining card BEFORE R. R declines, that card's ACTIVE rows go
                     # past due (trials and cancellations keep their phase) and read SUSPENDED
-                    # until R + 7 — the catalogue's shelf life, two to five days
-CANCELLED_SUSPENDED = -1  # S55: both modules cancelled AFTER R declined them (R falls -5..-2)
+                    # until R + 15 — the catalogue's shelf life, roughly eight days
+CANCELLED_SUSPENDED = -2  # S55: both modules cancelled AFTER R declined them (R falls -7..-4)
 FAILING_CARD = f"F:{CARD_FAIL}"   # ONE card for every suspended company: one invoice, one
                                   # retry stream (on catalogue-failed's own payer)
 # The two payers' billing accounts are NAMED for what happens to them. Unnamed, an account
@@ -481,10 +481,10 @@ CATALOGUE_FAILING = [entry for entry in CATALOGUE if _fails(entry[1])]
 
 # THREE PAYERS (the user, 2026-12-14): +catalogue the positive outcomes, +failed PAST DUE (the
 # renewal declined, access on for the window), +suspended NO MODULE ACCESS. Suspended is the
-# failing half's same story SUSPENDED_SHIFT days earlier: its renewal R falls -14..-11, so
-# R + 7 (the past-due window) passes inside the run and the past-due modules end. Running
-# trials still run (they end +5) and cancellations still have days left (+6).
-SUSPENDED_SHIFT = -9
+# failing half's same story SUSPENDED_SHIFT days earlier: its renewal R falls -19..-16, so
+# R + 15 (the past-due window) passes inside the run and the past-due modules end. Running
+# trials still run (they end +2) and cancellations still have days left (+3).
+SUSPENDED_SHIFT = -12
 CATALOGUE_SUSPENDED = [
     (_frame_name(name.split(" ", 1)[0], six="Suspended"),
      [(kind, code, when + SUSPENDED_SHIFT) for kind, code, when in script])
@@ -1117,7 +1117,7 @@ def _check_catalogue(catalogue: list, unreachable: dict) -> None:
     ANCHOR_BUY a week later and the renewal lands before FAILING, the declining card is
     never charged inside the run, and the nine suspended companies quietly render as their
     ACTIVE twins. The lengths are ``services.policy``'s defaults — a trial and a cancelled
-    module's access are 30 days, the past-due window is 7 — so a database whose
+    module's access are 30 days, the past-due window is 15 — so a database whose
     ``billing_policy`` says otherwise renders a different catalogue.
     """
     trial = cancel_access = 30
@@ -1185,9 +1185,9 @@ def _check_scripts() -> None:
         if not any(kind == "buy" and when == ANCHOR_BUY
                    for _name, script in half for kind, _code, when in script):
             raise SystemExit(f"{key}: no buy at ANCHOR_BUY, so its renewal misses the run")
-    # Suspended's renewal (at most 31 days after its anchor) plus the 7-day window must end
-    # before the last day, or its companies come out past due, not suspended.
-    if not ANCHOR_BUY + SUSPENDED_SHIFT + 31 + 7 < 0:
+    # Suspended's renewal (at most 31 days after its anchor) plus the past-due window must
+    # end before the last day, or its companies come out past due, not suspended.
+    if not ANCHOR_BUY + SUSPENDED_SHIFT + 31 + PAST_DUE_GRACE_DAYS < 0:
         raise SystemExit("catalogue-suspended: the past-due window would still be open")
     # L2 is a card fixed AFTER Stripe gave up on the invoice and BEFORE dunning does: the
     # renewal plus nine retries are the ten declines, and the last retry is day 13 after it.

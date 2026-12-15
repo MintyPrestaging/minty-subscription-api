@@ -247,7 +247,7 @@ def payer_portal(app, monkeypatch):
 
         monkeypatch.setattr(clock, "now", lambda: NOW)
         monkeypatch.setattr(
-            policy, "current", lambda: SimpleNamespace(past_due_window_days=7)
+            policy, "current", lambda: SimpleNamespace(past_due_window_days=15)
         )
         monkeypatch.setattr(sub_store, "module_rows_for_payer", lambda _u: rows)
         # Every row of the payer's companies, payer or not (M63): the same synthetic rows.

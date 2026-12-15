@@ -163,7 +163,7 @@ def _load() -> Policy:
     if row is None:
         # Every database is seeded with the row (seed_catalogue.sql), so its absence is a
         # fault worth seeing (owner, 2026-12-12: a fallback must never pass silently). The
-        # defaults are the shipped schedule - seven days, retries on days 1, 3 and 5.
+        # defaults are the shipped schedule - 15 days, retries on days 1, 4, 7, 10 and 13.
         logger.error("policy: no billing_policy row; using shipped defaults")
         return DEFAULTS
 

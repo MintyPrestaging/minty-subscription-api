@@ -698,9 +698,10 @@ def test_report_the_difference(monkeypatch):
 # none of the tests above ever reach the limit; these do. Before the refresh, a card fixed on
 # the tenth day or later could never pay: every retry was refused until the give-up.
 #
-# The limit can only be reached on a long schedule. The shipped one is seven days with
-# retries on days 1, 3 and 5 (owner, 2026-12-12) - four declines at most - so these tests
-# run on the schedule the owner could still set: 15 days, a retry every day to the 13th.
+# The limit can only be reached on a DAILY schedule. The shipped one is 15 days with retries
+# on days 1, 4, 7, 10 and 13 (owner, 2026-12-15; seven days with 1, 3 and 5 from 2026-12-12)
+# - six declines at most - so these tests run on the schedule the owner could still set:
+# 15 days, a retry every day to the 13th.
 
 
 @pytest.fixture

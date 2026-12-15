@@ -292,7 +292,7 @@ def test_the_suspended_payer_replays_the_failing_frames_past_the_window():
     assert suspended["N26a"][0] == "N26a PC Trial confirmed · PR Suspended"
     assert suspended["M56"][0] == "M56 PC Cancelling · PR Suspended"
     # The latest renewal (31-day month) plus the window still lies before the last day.
-    assert rs.ANCHOR_BUY + rs.SUSPENDED_SHIFT + 31 + 7 < 0
+    assert rs.ANCHOR_BUY + rs.SUSPENDED_SHIFT + 31 + rs.PAST_DUE_GRACE_DAYS < 0
 
 
 def test_the_failed_payer_also_seeds_s55():

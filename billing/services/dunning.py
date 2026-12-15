@@ -26,25 +26,26 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
-# Days after the FIRST failure at which each retry runs: days 1, 3 and 5 of the seven-day
-# window (owner, 2026-12-12, with the window cut from 15 days to the General Terms' seven;
-# the 15-day schedule retried every day from the first to the thirteenth). Most failures are
-# transient — an expired card that has already been replaced, or a temporary hold — so the
-# retries come early, and the customer can pay in the portal on any day between them.
+# Days after the FIRST failure at which each retry runs: days 1, 4, 7, 10 and 13 of the
+# 15-day window (owner, 2026-12-15; from 2026-12-12 to then the window was seven days with
+# retries on days 1, 3 and 5, and before that 15 days retried every day from the first to
+# the thirteenth). Most failures are transient — an expired card that has already been
+# replaced, or a temporary hold — so the first retry comes early, and the customer can pay
+# in the portal on any day between them.
 #
-# It stops at 5, not 7, because the schedule has to finish before the window does:
+# It stops at 13, not 15, because the schedule has to finish before the window does:
 # ``policy._dunning_pair`` rejects any list whose last retry leaves under two days to
 # settle, and falls back to the shipped default if it does. Those two quiet days at the
 # end are deliberate — automatic attempts have stopped, the customer has been told, and
 # they can still pay in the portal before access ends.
-RETRY_OFFSETS_DAYS: tuple[int, ...] = (1, 3, 5)
+RETRY_OFFSETS_DAYS: tuple[int, ...] = (1, 4, 7, 10, 13)
 
 MAX_ATTEMPTS = len(RETRY_OFFSETS_DAYS)
 
 # When dunning stops and the subscription is given up on, measured from the first
 # failure. Sits at the end of the access grace window: the last retry has had two days
 # to settle, and access ends the moment collection does.
-GIVE_UP_AFTER_DAYS = 7
+GIVE_UP_AFTER_DAYS = 15
 
 # --- Where these values actually come from now ---------------------------------------
 #

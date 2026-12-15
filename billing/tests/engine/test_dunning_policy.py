@@ -112,8 +112,8 @@ def test_no_retry_after_the_deadline_even_with_attempts_left():
 def test_running_out_of_retries_does_NOT_cancel():
     """Exhausting retries means stop charging the card, not cancel the subscription.
 
-    With retries at 1/3/5 and a 7-day window, cancelling on exhaustion would end access on
-    day 5 while the past-due grace still promised 7 — and would remove the customer's
+    With retries at 1/4/7/10/13 and a 15-day window, cancelling on exhaustion would end access
+    on day 13 while the past-due grace still promised 15 — and would remove the customer's
     remaining chance to pay in the portal and recover."""
     after_last = max(RETRY_OFFSETS_DAYS) + 0.1
     assert after_last < GIVE_UP_AFTER_DAYS
@@ -163,13 +163,13 @@ def test_the_deadline_is_unchanged_when_the_renewal_ran_on_time():
 
 def test_a_late_renewal_cannot_push_collection_past_access():
     """Period ended 1 Mar, worker down five days, so dunning starts on the 6th. Unclamped it
-    would retry to the 13th while access ended on the 8th — five days of charging a card
+    would retry to the 21st while access ended on the 16th — five days of charging a card
     for a customer who is locked out."""
     period_end = datetime(2027, 3, 1, 13, tzinfo=UTC)
     started = datetime(2027, 3, 6, 13, tzinfo=UTC)          # five days late
-    access_ends = period_end + timedelta(days=GIVE_UP_AFTER_DAYS)   # 8 Mar
+    access_ends = period_end + timedelta(days=GIVE_UP_AFTER_DAYS)   # 16 Mar
 
-    assert give_up_at(started, GIVE_UP_AFTER_DAYS) == datetime(2027, 3, 13, 13, tzinfo=UTC)
+    assert give_up_at(started, GIVE_UP_AFTER_DAYS) == datetime(2027, 3, 21, 13, tzinfo=UTC)
     assert give_up_at(started, GIVE_UP_AFTER_DAYS, access_ends) == access_ends
 
 
