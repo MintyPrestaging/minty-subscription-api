@@ -84,7 +84,8 @@ def test_a_card_that_has_never_collected_keeps_it_on_the_paid_up_date(monkeypatc
 # --- the renewal carries Case 1 (real store) -------------------------------------------
 
 
-def _handed_over(*, collect_at=PT, anchor=B_ANCHOR, card_paid_through=B_NEXT, other=True):
+def _handed_over(*, collect_at=PT, anchor=B_ANCHOR, card_paid_through=B_NEXT, other=True,
+                 price=40000):
     """B's card, renewing on the 23rd, with a company handed over to them whose first charge
     is parked on ``collect_at`` - and, with ``other``, a company of B's own on the same card."""
     from minty_db.models import SubscriptionTransfer
@@ -92,7 +93,7 @@ def _handed_over(*, collect_at=PT, anchor=B_ANCHOR, card_paid_through=B_NEXT, ot
     from billing.services import store
     from billing.tests.engine.conftest import make_entity, make_user, seed_currency, seed_plan
 
-    seed_plan("PAYMENT_REQUEST", 40000, display_name="Payment Request")
+    seed_plan("PAYMENT_REQUEST", price, display_name="Payment Request")
     hkd = seed_currency("HKD")
     a = make_user(f"a-{uuid.uuid4().hex[:6]}@payer.test")
     b = make_user(f"b-{uuid.uuid4().hex[:6]}@payer.test")
@@ -303,3 +304,54 @@ def test_the_company_renews_on_the_renewal_that_carries_it(db):
 
     assert store.renewal_date_for_entity(handed.id) == B_NEXT
     assert store.paid_through_for_entity(handed.id) == PT, "access is unchanged"
+
+
+# --- cancelling after a Case 1 handover (the owner's test of 15 Dec 2026) ---------------
+#
+# M14 (Payment Request, 280) handed to Jayden, paid to 9 Jan 20:00, cancelled 15 Dec 12:11.
+# Access runs to 14 Jan 12:11; the 4.67 extra days are priced at the 31-day period's daily
+# rate (23 Dec - 23 Jan): 280 x 4.67 / 31 = HKD 42.22. Pricing them over 23 Dec - 9 Jan
+# (17.45 days) charged 74.99.
+
+CANCEL_AT = datetime(2026, 12, 15, 12, 11, tzinfo=UTC)
+M14_PT = datetime(2027, 1, 9, 20, tzinfo=UTC)
+M14_ACCESS_END = datetime(2027, 1, 14, 12, 11, tzinfo=UTC)
+
+
+def _cancelled_m14(monkeypatch):
+    from billing.services import checkout, clock
+    from billing.tests.engine.conftest import stub_module_consent
+
+    b, handed, _own, group, _offer = _handed_over(collect_at=M14_PT, other=False, price=28000)
+    monkeypatch.setattr(clock, "now", lambda: CANCEL_AT)
+    stub_module_consent(monkeypatch)
+    preview = checkout.preview_cancel_module(handed, b, "PAYMENT_REQUEST")
+    checkout.cancel_module(handed, b, "PAYMENT_REQUEST")
+    return b, handed, group, preview
+
+
+def test_a_cancel_after_a_handover_prices_the_extension_over_the_full_period(db, monkeypatch):
+    from billing.services import checkout, store
+
+    _b, handed, _group, preview = _cancelled_m14(monkeypatch)
+
+    row = store.module_row(handed.id, "PAYMENT_REQUEST")
+    assert row.app_access_until == M14_ACCESS_END
+    assert row.extension_state == "pending"
+    assert row.extension_amount == 4222
+    # The dialog quoted the figure that was recorded.
+    assert preview["access_end"] == M14_ACCESS_END
+    assert preview["amount"] == 4222
+    # The invoice line can say what rate the days were charged at.
+    assert checkout.pending_extension_terms(row) == (M14_PT, M14_ACCESS_END, 28000)
+
+
+def test_the_23_dec_renewal_drops_the_handover_line_and_bills_the_extension(db, monkeypatch):
+    from billing.services import renewals
+    from billing.services.billing import Period
+
+    b, handed, group, _preview = _cancelled_m14(monkeypatch)
+
+    invoice = renewals.build_renewal(b.id, Period(B_NEXT, B_PERIOD_END), group_id=group.id)
+
+    assert [(line.entity_id, line.amount) for line in invoice.lines] == [(str(handed.id), 4222)]

@@ -269,6 +269,22 @@ def test_no_extension_is_charged_when_access_ends_at_the_anchor():
     assert extension_charge(12000, period, dt(2027, 1, 30, hour=12)) == 0
 
 
+def test_a_handover_paid_through_mid_period_keeps_the_full_period_rate():
+    """A handover parks what the company is paid through part-way into the payer's period
+    (9 Jan 20:00 inside 23 Dec - 23 Jan). The overhang starts there, but the daily rate is
+    still the full 31-day period's: 280 x 4.67 / 31 = 42.22, not 280 x 4.67 / 17.45."""
+    period = Period(dt(2026, 12, 23), dt(2027, 1, 23))
+    paid_through = dt(2027, 1, 9, hour=20)
+    access_end = dt(2026, 12, 15, hour=12) + timedelta(days=30, minutes=11)
+
+    assert extension_charge(28000, period, access_end, paid_through=paid_through) == 4222
+    # Paid through the period end is the ordinary cancel, unchanged.
+    assert extension_charge(28000, period, access_end, paid_through=period.end) == 0
+    assert extension_charge(12000, period, period.end + timedelta(days=11),
+                            paid_through=period.end) == extension_charge(
+        12000, period, period.end + timedelta(days=11))
+
+
 def test_a_cancellation_never_credits_the_unused_time():
     """The override that makes the cancel path diverge from Stripe's default. Access runs
     to access_end, so crediting the unused period would pay the customer for days they

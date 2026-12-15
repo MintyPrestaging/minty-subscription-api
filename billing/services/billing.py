@@ -284,18 +284,26 @@ def marginal_amount(line_amount: int, remaining_amount: int | None) -> int:
     return max(0, int(line_amount) - int(remaining_amount))
 
 
-def extension_charge(marginal: int, period: Period, access_end: datetime) -> int:
-    """The cost of the days that fall AFTER the anchor, at the marginal rate.
+def extension_charge(marginal: int, period: Period, access_end: datetime, *,
+                     paid_through: datetime | None = None) -> int:
+    """The cost of the days that fall AFTER what is paid for, at the marginal rate.
 
-    Everything up to ``period.end`` is already paid for, so only the overhang is billed —
-    and at the same daily rate the period itself used, which is why the span is the
-    period's own length rather than a nominal month.
+    Everything up to ``paid_through`` (by default ``period.end``) is already paid for, so
+    only the overhang is billed — and at the same daily rate the period itself used, which
+    is why the span is the period's own length rather than a nominal month.
 
-    Zero when access ends at or before the anchor: there is no overhang to charge, and
-    the period they are in was already covered.
+    ``paid_through`` is earlier than ``period.end`` after a handover: the previous payer's
+    money runs out part-way through the new payer's period (``transfers``, Case 1). The
+    overhang then starts there, but the rate is still the WHOLE period's — dividing by the
+    stretch up to ``paid_through`` would nearly double the daily rate (the owner's test of
+    15 Dec 2026: 74.99 charged where 42.22 was owed).
+
+    Zero when access ends at or before ``paid_through``: there is no overhang to charge,
+    and the days they are in were already covered.
     """
     access_end = _require_aware("access_end", access_end)
-    overhang = (access_end - period.end).total_seconds()
+    paid_to = period.end if paid_through is None else _require_aware("paid_through", paid_through)
+    overhang = (access_end - paid_to).total_seconds()
     if marginal <= 0 or overhang <= 0 or period.seconds <= 0:
         return 0
     return _round_money(marginal * overhang / period.seconds)

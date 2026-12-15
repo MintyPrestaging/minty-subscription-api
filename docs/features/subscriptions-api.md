@@ -998,6 +998,16 @@ decides, for the accept and the screen's quote alike:
 - **B has no billing cycle, or the card chosen has never collected** (`paid_through`): as before -
   parked, and `collect-transfers` charges it on PT (anchoring a new cycle there).
 
+**Cancelling after a Case 1 handover (fixed 2026-12-15).** The company is paid through PT, part-way
+into B's period, so a cancellation's access extension counts its days from PT but prices them at
+the daily rate of B's WHOLE period containing PT (`billing.extension_charge(..., paid_through=PT)`,
+called by `checkout._extension_pieces`; the dialog, the row, the re-pricing and the invoice line's
+rate all go through it). It used to divide by the stretch from the period's start to PT, which nearly
+doubled the rate: M14 (Payment Request 280, PT 9 Jan 20:00, cancelled 15 Dec 12:11, access to
+14 Jan 12:11) was charged 74.99 where 280 × 4.67/31 = HKD 42.22 is owed. The renewal of that period
+then carries the extension and no handover line. Tests: `test_transfer_billing_rule.py`
+(`..._cancel_after_a_handover...`, `..._23_dec_renewal...`), `test_billing_engine.py`.
+
 `collect-transfers` skips a parked handover while the renewal of the period containing PT is still
 to come on a card that renews, and closes one whose renewal invoice already carries the line; it
 still collects one whose period's invoice was raised WITHOUT the line (parked under the old rule

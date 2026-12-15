@@ -2571,14 +2571,18 @@ def _extension_pieces(code: str, ends: dict, period, paid_through) -> list:
     """``(start, stop, rate, charge)`` for each piece of ``code``'s extra days — the
     arithmetic ``_segmented_extension`` sums, kept apart so the invoice line can also say
     what RATE the days were charged at (``pending_extension_terms``). Empty when access
-    ends at or before ``paid_through``: there are no extra days."""
-    from billing.services.billing import Period, extension_charge
+    ends at or before ``paid_through``: there are no extra days.
+
+    ``period`` is the payer's whole period containing ``paid_through`` and sets the daily
+    rate; the days counted start at ``paid_through``. The two differ after a handover,
+    which leaves the company paid through a date part-way into the payer's period.
+    """
+    from billing.services.billing import extension_charge
 
     end = ends.get(code)
     if end is None or end <= paid_through:
         return []
 
-    window = Period(period.start, paid_through)
     cuts = sorted(
         {paid_through, end}
         | {e for c, e in ends.items() if c != code and e and paid_through < e < end}
@@ -2591,7 +2595,8 @@ def _extension_pieces(code: str, ends: dict, period, paid_through) -> list:
         base = _leaving_marginal(live, code)
         pieces.append((
             start, stop, base,
-            extension_charge(base, window, stop) - extension_charge(base, window, start),
+            extension_charge(base, period, stop, paid_through=paid_through)
+            - extension_charge(base, period, start, paid_through=paid_through),
         ))
     return pieces
 
