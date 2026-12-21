@@ -343,6 +343,15 @@ A trial continues after its end only when THAT module was confirmed and its cons
 - Onboarding (owner, 2026-12-12): once a card is saved AND billing authorised, the modules picked
   at step 2 are confirmed (`checkout.confirm_onboarding_modules`, source `onboarding`) - at
   finalize, or at a later `/billing/authorize`. Saving a card alone confirms nothing.
+- **Removing the card undoes it** (the user, 2026-12-21): onboarding's `POST /billing/withdraw
+  {entity_id}` (step 2's Remove on the card; subscriber only, 403 "Only this entity's subscriber can
+  change its billing.") runs `checkout.withdraw_onboarding_billing` - the company's nomination
+  goes (`store.clear_nomination_for_entity`; the card and its billing account stay), so
+  `confirmed_payer_for_entity` answers no one and finalize confirms nothing; a running trial
+  already confirmed gets `confirmed_at` cleared, a `cancel` consent row (source `onboarding`) and
+  a `cancel` audit row (phase stays `trial`). The company consent row stays as history. Onboarding's
+  `GET /payment-method` `has_billing_consent` is therefore CONFIRMED billing (consent AND
+  nomination), so All Set offers _Add Payment Now_ again. Idempotent.
 - A handover gives the new payer one `activate` row (source `transfer`) per continuing module.
 - Existing data: `minty_db/schema/patches/2026-12-11_per_module_consent_backfill.sql` keeps
   today's outcome (consented trials confirmed at their consent's time, plus an `activate` row
@@ -491,9 +500,10 @@ page down. Stateless: the "show once per session" claim stays Flask's.
 | POST | `/billing/payment-methods/default` | `onboarding_billing_set_default` |
 | GET / POST | `/billing/accounts` | `onboarding_billing_accounts` |
 | POST | `/billing/authorize` | `onboarding_billing_authorize` |
+| POST | `/billing/withdraw` | `onboarding_billing_withdraw` — **new 2026-12-21**: `{entity_id} → {has_billing_consent: false}`; takes the company off the payer's card, undoing `/billing/authorize` (see per-module trial activation) |
 | POST | `/trials/start` | **new** — `{entity_id} → {trial_end}`; what finalize calls. Establishes NO subscriber (2026-10-08) |
 
-Since 2026-10-06 minty-onboarding-api proxies the seven routes above here (not to Flask, whose
+Since 2026-10-06 minty-onboarding-api proxies the routes above here (`/billing/withdraw` since 2026-12-21) (not to Flask, whose
 copies are deleted), forwarding the wizard's onboarding token (`core/subscription_client.py`
 there).
 

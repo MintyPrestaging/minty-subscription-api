@@ -129,13 +129,17 @@ def test_the_module_page_carries_flasks_actions_less_the_hosted_ones():
     assert not set(ACTIONS) & REMOVED_MODULE_ACTIONS
 
 
-def test_the_onboarding_router_carries_flasks_seven_plus_trials_start():
+def test_the_onboarding_router_carries_flasks_seven_plus_trials_start_and_withdraw():
     paths = {p for _, p in ONBOARDING_ROUTES}
-    assert paths == (FLASK_ONBOARDING_PATHS - REMOVED_ONBOARDING_PATHS) | {"/trials/start"}
+    assert paths == (FLASK_ONBOARDING_PATHS - REMOVED_ONBOARDING_PATHS) | {
+        "/trials/start", "/billing/withdraw",
+    }
     assert not paths & REMOVED_ONBOARDING_PATHS
     assert ("GET", "/billing/accounts") in ONBOARDING_ROUTES
     assert ("POST", "/billing/accounts") in ONBOARDING_ROUTES
     assert ("POST", "/trials/start") in ONBOARDING_ROUTES
+    # Step 2's Remove on the card (2026-12-21): undoes /billing/authorize for one company.
+    assert ("POST", "/billing/withdraw") in ONBOARDING_ROUTES
 
 
 def test_the_committed_openapi_document_is_current():

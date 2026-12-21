@@ -252,13 +252,15 @@ def confirm_trial_modules(entity_id, payer_user_id, codes, *, actor_user_id, sou
     return changed
 
 
-def _withdraw_module_consent(entity_id, code, payer_user_id, actor_user_id) -> None:
+def _withdraw_module_consent(
+    entity_id, code, payer_user_id, actor_user_id, source=CONSENT_SOURCE_CONFIRMED
+) -> None:
     """Un-tick / cancel: the trial's flag goes, and a 'cancel' consent row is appended."""
     store.set_trial_confirmed(entity_id, code, None)
     if payer_user_id:
         store.record_module_consent(
             entity_id, code, payer_user_id,
-            action=store.CONSENT_CANCEL, source=CONSENT_SOURCE_CONFIRMED,
+            action=store.CONSENT_CANCEL, source=source,
             actor_user_id=actor_user_id, plan=_shown_plan(entity_id),
         )
 
@@ -285,6 +287,53 @@ def confirm_onboarding_modules(entity_id, payer_user_id, actor_user_id) -> list[
         entity_id, payer_user_id, codes,
         actor_user_id=actor_user_id, source=CONSENT_SOURCE_ONBOARDING,
     )
+
+
+def withdraw_onboarding_billing(entity_id, user_id) -> list[str]:
+    """Step 2's Remove on the card (the user, 2026-12-21): undo ``/billing/authorize`` for one company.
+
+    The company comes off the payer's card - their nomination goes (``clear_nomination_for_entity``)
+    and the card and its billing account stay, since other companies may be on them. Consent rows
+    are history and stay too: consent with no nomination is not a confirmation
+    (``store.confirmed_payer_for_entity``), so finalize then confirms nothing and the trials lapse
+    at their end, like a skipped sheet. Trials already confirmed (All Set's sheet) are unconfirmed
+    one module at a time - ``confirmed_at`` cleared, a 'cancel' consent row, an audit row - and keep
+    running to their end. Returns the modules unconfirmed; idempotent."""
+    entity_id, user_id = str(entity_id), str(user_id)
+    now = clock.now()
+    changed = []
+    with transaction.atomic():
+        store.clear_nomination_for_entity(entity_id, user_id)
+        for row in store.module_rows_for_entity(entity_id):
+            if (
+                row.phase != PHASE_TRIAL
+                or getattr(row, "confirmed_at", None) is None
+                or not _running_trial(row, now)
+            ):
+                continue
+            code = row.function_code.upper()
+            _withdraw_module_consent(
+                entity_id, code, row.payer_user_id or user_id, user_id,
+                source=CONSENT_SOURCE_ONBOARDING,
+            )
+            store.record_action(
+                entity_id=entity_id,
+                function_code=code,
+                payer_user_id=row.payer_user_id,
+                actor_user_id=user_id,
+                action=AUDIT_CANCEL,
+                outcome=OUTCOME_SUCCEEDED,
+                phase_before=PHASE_TRIAL,
+                phase_after=PHASE_TRIAL,
+                app_access_until=row.trial_end,
+                note="card removed in onboarding; the trial runs to its end and will not convert",
+            )
+            changed.append(code)
+    logger.info(
+        "checkout: entity {} taken off its card in onboarding; unconfirmed {}",
+        entity_id, ",".join(changed) or "nothing",
+    )
+    return changed
 
 
 def _has_active_subscription(entity_id, function_code: str) -> bool:
