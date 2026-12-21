@@ -24,6 +24,7 @@ from billing.services._log import logger
 from billing.services.catalog import PlanView
 from billing.services.constants import (
     AUDIT_CANCEL,
+    AUDIT_SUSPEND,
     AUDIT_TERMINATE,
     AUDIT_TRIAL_CONFIRM,
     AUDIT_TRIAL_CONVERTED,
@@ -39,6 +40,7 @@ from billing.services.constants import (
     PHASE_EXPIRED,
     PHASE_PAST_DUE,
     PHASE_SCHEDULED_CANCEL,
+    PHASE_SUSPENDED,
     PHASE_TRIAL,
 )
 
@@ -2418,13 +2420,17 @@ def terminate_lapsed_module(row, access_ended_at=None) -> bool:
 
     # ``access_ended_at``: when access ran out, as the sweep worked it out (a past-due row has
     # no ``app_access_until`` of its own - its end is paid_through + the window in force). The
-    # audit row keeps it: the unpaid days are counted up to it (``arrears._access_ended``).
+    # audit row keeps it.
     ended_at = getattr(row, "app_access_until", None) or access_ended_at
+    # A past-due module is SUSPENDED, never cancelled (the owner, 2026-12-21): "cancelled" is only
+    # the end of the customer's own cancellation. Its failed renewal stays due - charged in full
+    # when the customer comes back (``reactivation.py``).
+    after = PHASE_SUSPENDED if phase == PHASE_PAST_DUE else PHASE_CANCELLED
     store.upsert_module_row(
         row.entity_id,
         row.function_code,
         row.payer_user_id,
-        phase=PHASE_CANCELLED,
+        phase=after,
         # Cleared for the same reason ``_expire_due_trial`` clears it: the window is
         # spent, and a leftover date on a terminal row is a trap for any future reader
         # that checks dates before phases.
@@ -2435,17 +2441,17 @@ def terminate_lapsed_module(row, access_ended_at=None) -> bool:
         function_code=row.function_code,
         payer_user_id=row.payer_user_id,
         actor_user_id=None,          # nobody clicked; a date passed
-        action=AUDIT_TERMINATE,
+        action=AUDIT_SUSPEND if after == PHASE_SUSPENDED else AUDIT_TERMINATE,
         outcome=OUTCOME_SUCCEEDED,
         phase_before=phase,
-        phase_after=PHASE_CANCELLED,
+        phase_after=after,
         # Kept here because the row's copy is being cleared — this is the log of WHEN
         # the access being terminated actually ran out.
         app_access_until=ended_at,
         note=(
             "access ran out after cancellation; subscription terminated"
             if phase == PHASE_SCHEDULED_CANCEL
-            else "past-due grace ran out; subscription terminated"
+            else "past-due grace ran out; subscription suspended"
         ),
     )
     return True
@@ -3544,21 +3550,6 @@ def reactivate_module(entity, user, function_code: str, *, confirmed: bool = Fal
             actor_user_id=getattr(user, "id", None), plan=_shown_plan(entity.id),
         )
         return
-
-    # A paid module cancelled during a past-due window that then ran out owes the unpaid days
-    # its written-off renewal recorded (2026-12-12). Resuming it here would put it back and never
-    # charge them, so it goes through Reactivate, which quotes and charges them with the new
-    # period (``reactivation.py``).
-    from billing.services import reactivation
-
-    if code in reactivation.owing_cancelling_codes(
-        entity.id, reactivation.planned_for(entity.id, clock.now())
-    ):
-        raise CheckoutError(
-            "This module has unpaid days from a failed payment. Keeping it pays them: "
-            "review the charge and confirm it first.",
-            status=409,
-        )
 
     # A PAID module cancelled: its consent was withdrawn, so re-activating it shows the price
     # and billing date again (the owner, 2026-12-11) unless the caller says the payer saw them.

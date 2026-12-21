@@ -35,8 +35,10 @@ from billing.services import display
 from billing.services._log import logger
 from billing.services.constants import (
     PHASE_ACTIVE,
+    PHASE_CANCELLED,
     PHASE_PAST_DUE,
     PHASE_SCHEDULED_CANCEL,
+    PHASE_SUSPENDED,
     PHASE_TRIAL,
 )
 from billing.services.entity_modules import MODULE_CODES
@@ -239,6 +241,24 @@ def failed_bills_by_account(user_id, account_ids) -> dict[str, dict]:
     return bills
 
 
+def _with_suspended_due(group, failed_bill: dict | None) -> dict | None:
+    """``failed_bill`` plus what the card's suspended companies owe on top of their unpaid
+    renewals - rule 4's new month once past their next billing date, a written-off month
+    (``reactivation.suspended_extra_due``) - so "Due Immediately" and the card-change confirm name what the charge
+    takes (the owner, 2026-12-21)."""
+    from billing.services import reactivation
+    from billing.services import store as sub_store
+
+    extra = reactivation.suspended_extra_due(group)
+    if not extra:
+        return failed_bill
+    total = int((failed_bill or {}).get("amount_minor") or 0) + extra
+    currency = (failed_bill or {}).get("currency") or (
+        (sub_store.billing_cycle_for_user(group.payer_user_id)[1] or "").upper()
+    )
+    return {"amount": _money(total, currency), "amount_minor": total, "currency": currency}
+
+
 def _module_names() -> dict[str, str]:
     """Display name per canonical module code, from the catalog.
 
@@ -373,11 +393,17 @@ def _module_state(row, *, now, paid_through, grace_days, told=True) -> dict:
     stopped = app_access_until or trial_end or ends
     if stopped is not None and stopped > now:
         stopped = None
+    # Both are ``ended`` (Reactivate brings either back), told apart by ``suspended`` (the owner,
+    # 2026-12-21): the customer's own cancellation ran out (``cancelled``) reads "Cancelled", never
+    # "Suspended"; anything else that lapsed was not paid for (``suspended``, or a paid period run
+    # out before the sweep moved it).
+    suspended = phase != PHASE_CANCELLED
     return {
         "status": STATUS_ENDED,
         "date": stopped,
         # The word the list shows for it (owner, 2026-12-12): Suspended, never Ended.
-        "date_label": "Suspended" if stopped is not None else None,
+        "date_label": ("Suspended" if suspended else "Cancelled") if stopped is not None else None,
+        "suspended": suspended,
     }
 
 
@@ -658,6 +684,9 @@ def build_payer_subscriptions(
                     "date_label": state["date_label"],
                     "date": _fmt(state["date"]),
                     "date_iso": _iso(state["date"]),
+                    # An ended module suspended for non-payment, as opposed to a cancellation
+                    # that ran out (the owner, 2026-12-21).
+                    "suspended": bool(state.get("suspended")),
                     # Kept unformatted for the sort below and stripped before the
                     # response is returned.
                     "_date": state["date"],
@@ -1258,7 +1287,8 @@ def _event(lines) -> str:
 
     if not charged:
         return "credit"
-    if "arrears" in kinds:
+    # "arrears" = the 2026-12-12 unpaid days, on reactivation invoices issued before 2026-12-21.
+    if "failed_period" in kinds or "arrears" in kinds:
         return "reactivation"
     if "unused" in kinds and "remaining" in kinds:
         return "upgrade"
@@ -1897,13 +1927,19 @@ def build_billing_accounts(user_id, *, countries: bool = False) -> dict:
                 {
                     "entity_id": entity_id,
                     "entity_name": names.get(entity_id, ""),
-                    "past_due": told and PHASE_PAST_DUE in phases.get(entity_id, set()),
+                    # A suspended company owes too (the owner, 2026-12-21): its failed month.
+                    "past_due": (told and PHASE_PAST_DUE in phases.get(entity_id, set()))
+                    or PHASE_SUSPENDED in phases.get(entity_id, set()),
+                    "suspended": PHASE_SUSPENDED in phases.get(entity_id, set()),
                 }
                 for entity_id in on_account.get(str(group.id), [])
             ),
             key=lambda company: (company["entity_name"] or "").lower(),
         )
         in_dunning = group.dunning_started_at is not None
+        failed_bill = failed_bills.get(str(group.id))
+        if any(c["suspended"] for c in companies):
+            failed_bill = _with_suspended_due(group, failed_bill)
         accounts.append(
             {
                 "id": str(group.id),
@@ -1927,7 +1963,7 @@ def build_billing_accounts(user_id, *, countries: bool = False) -> dict:
                 "in_dunning": in_dunning,
                 "past_due": in_dunning or any(c["past_due"] for c in companies),
                 "next_bill": next_bill_for_account(user_id, group.id, anchor, when),
-                "failed_bill": failed_bills.get(str(group.id)),
+                "failed_bill": failed_bill,
             }
         )
 

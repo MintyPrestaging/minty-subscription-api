@@ -427,33 +427,66 @@ these rules by reading the decorator stack with regexes (`test_subscription_paye
 (`billing/tests/api/test_module_settings_api.py`). `restart-quote` also answers GET, as Flask
 served it.
 
-**Reactivating an ENDED paid module (the owner, 2026-12-12; `billing/services/reactivation.py`).**
-An ended paid module is `cancelled` with `first_billed_at` set: terminated when its past-due
-window ran out, or when the days its own cancellation bought ran out. `renew` only un-cancels a
-`scheduled_cancel` row and `restart-*` only buys back lapsed TRIALS, so there was no way back
-for it; the card read "Trial Expired". Now the card says `terminated: true` (and `arrears_owed`,
-minor units) and the hub offers *Reactivate Subscription*:
+**Suspended, and coming back (the owner, 2026-12-21; `billing/services/reactivation.py`;
+replaces 2026-12-12's unpaid days).** A paid module whose past-due window runs out is
+**`suspended`** (minty-db v0.38), never `cancelled`: `cancelled` is only the end of the customer's
+own cancellation. The access sweep writes it (`checkout.terminate_lapsed_module`, audit action
+`suspend` carrying when access ended); the failed renewal stays **due** - not voided, nothing written
+to `subscription_arrears` - and a suspended module grants nothing, is not billed forward (no
+renewal), and is held (`is_subscribed`: Subscribe is refused, Reactivate is the way back). The
+card says `terminated: true` and `suspended: true` ("Subscription Suspended"); `terminated` alone is
+a paid module whose own cancellation ran out (owes nothing). `arrears_owed` is always 0 now, kept
+until the hub stops reading it. The portal lists a suspended company as `ended` ("suspended") and an
+ended cancellation as `cancelled` ("Cancelled").
 
 - `reactivate-quote` (GET `?codes=A,B` or POST `{codes}`; reads only) answers `{codes, currency,
-  lines: [{kind: unpaid_days|new_period|credit, product, period_start, period_end, amount,
+  lines: [{kind: failed_period|new_period|credit, product, period_start, period_end, amount,
   amount_formatted}], total, total_formatted, next_billing_date, monthly, monthly_formatted,
-  label, needs_consent, card}`.
+  label, needs_consent, card}`. Every suspended module of the company comes back together (the
+  failed line is the company's whole plan), so `codes` may name more than asked.
 - `reactivate` (`{codes, confirm}`) without `confirm: true` answers **409** `{error,
-  needs_confirmation: <the quote>}` and changes nothing. With it, it charges ONE invoice on the
-  company's card: a) **unpaid days** (`kind` `arrears`), from the failed period's start to the
-  termination (absent after a plain cancellation); b) the **new period**, from now to the next
-  billing date, prorated at the marginal price beside any module still running
-  (`changes.build_change`). Then the modules are `active` again, the card is paid to that date
-  (the anchor never moves), the arrears are `settled`, and each module gets a new `activate`
-  consent row and a `reactivate` audit row. Answers `{ok, reactivated, charged: <the quote it
-  charged>}`.
-- Refusals: **422** for a code that is not an ended paid module; **402 "Choose a card before
-  reactivating this subscription."** for a company with no card nominated (the hub asks for a
-  billing account, as for `restart-billing`); **402** for a decline (nothing restored, arrears
-  still owed, the attempt's invoice voided, so the customer can try again); **409** while another
-  press's charge is in flight; **503** when the processor failed.
+  needs_confirmation: <the quote>}` and changes nothing. With it:
+  - **rule 3**, before the failed period's end (the next billing date): the failed renewal itself
+    is charged on the company's card (`dunning._charge`, which re-issues one Stripe will no longer
+    collect). No new invoice; the card is paid to that date; the anchor does not move.
+  - **rule 4**, on or after it: ONE invoice - a) the failed month in full (`kind`
+    `failed_period`, the company's own lines of the failed renewal) and b) a new period from now.
+    When no other paid module of the payer is running, b) is a full month and the payer's anchor
+    moves to now (`store.move_billing_anchor`, which refuses while anything paid runs);
+    otherwise b) runs to the current billing date, prorated (`changes.build_change`), and the
+    anchor stays. The days in between are not charged. Once paid, the failed renewal is voided as
+    superseded (a void that fails is logged at ERROR: void it by hand).
+  - a paid module whose own cancellation ran out: the new period only, to the current billing date.
 
-The unpaid days come from `subscription_arrears` (§4), written when the module is terminated.
+  Then the modules are `active`, each gets an `activate` consent row and a `reactivate` audit row
+  (its note names the anchor move). Answers `{ok, reactivated, charged: <the quote it charged>}`.
+- Refusals: **422** for a code that is not an ended paid module; **402 "Choose a card before
+  reactivating this subscription."** with no card nominated; **402** for a decline (nothing
+  changes: the failed renewal stays due, a new invoice is voided); **409** while another press's
+  charge is in flight, and **409 "contact us"** (logged at ERROR) when the failed renewal is
+  **shared with another company** (open question: what one company pays of it) or the company is
+  suspended with no renewal to read; **503** when the processor failed.
+- **A card change charges it (the owner, 2026-12-21).** `store.group_owes` (past due, or a company
+  on the account suspended) makes the account `past_due`, its companies carry `past_due` /
+  `suspended`, and `failed_bill` adds what the suspended companies owe beyond the unpaid invoices
+  (`reactivation.suspended_extra_due`: rule 4's new month, a written-off month), so the hub's
+  confirm ("If you confirm, the total amount due (HKD X) will be charged to this card.") names
+  the charge. Making a card the default, correcting it with `charge_due`, or ADDING one while the
+  account owes (it becomes the default even when the old one still works) charges: past-due
+  invoices (`dunning.settle_account`), then every suspended company (`reactivation
+  .settle_suspended`; a failed renewal shared only by companies suspended on this account is
+  charged whole under rule 3 and all of them come back). `retry` answers `paid | failed |
+  unavailable | not_collectable` and `settled`; a decline changes nothing.
+- **Open questions (owner, 2026-12-21), with today's defaults:** coming back months later still
+  owes the one failed month (+ a new month); a shared failed renewal is refused per company (409);
+  a suspended company keeps its data with no time limit; no new email for "suspended" or "charged
+  on card update" (the dunning notices only).
+- **Before 2026-12-21:** a module terminated for non-payment became `cancelled` (from 2026-12-12
+  with its renewal voided and its unpaid days in `subscription_arrears`). `manage.py
+  backfill_suspended` (dry run; `--apply` writes; needs minty-db v0.38's patch) moves each one whose
+  last phase change was that termination to `suspended` and marks its owed rows `settled` (no
+  invoice: superseded by the full month); coming back charges the written-off renewal's month on a
+  fresh invoice (`reactivation.written_off_renewal`). `backfill_arrears` and `arrears.py` are gone.
 
 The page model (`GET /{entity_id}/modules`): `entity_id`, `entity_name`, `cards` (Flask's card
 dicts key for key — minty-web's `ModuleCard` type — with `period_end` ISO and `access_end_date`
@@ -596,8 +629,8 @@ of `Minty/docs/schema/01_schema_rebased.sql`):
 | `user_stripe_customer` | a person's Stripe customer, billing anchor, currency |
 | `subscription_invoice` / `_line` | invoices raised on an account and each company's share; `idempotency_key` is the double-charge guard. A RE-ISSUED invoice (§6) adds two key forms: the replacement claims `refresh-<dead id>` until it takes the period's key, and the dead row keeps `<key>~<dead id>` (`~`, not `-`: `dunning._names_period` reads `<key>-…` as the same period). A REPLAY (`replay_scenarios`) claims renewals as `<key>-<customer[-12:]>` (`renewals.replay_scope`) and leaves them on the dev DB; the renewal run and dunning resolve the period's key through `renewals.claimed_period_key` (plain first, then the scoped form - two exact lookups), so a replayed period is never raised a second time |
 | `subscription_transfer` | change-of-subscriber offers and their outcome; `invitation_id` (v0.32) the admin invitation sent with an invite + transfer offer, whose `to_user_id` is NULL until the invitee signs in |
-| `subscription_arrears` | (minty-db v0.30, the owner 2026-12-12) the unpaid days of a terminated past-due module, one row per failed invoice, company and module: from the failed period's start to when that module's access really ended - the access end the sweep writes on its `terminate` audit row (paid_through + the window in force then; an older row without one: the moment it was terminated), never past the period start + today's window and never past now - the company's line on that invoice prorated by elapsed seconds and split per module by the marginal rule (the last module takes the remainder; modules that ended on different days each prorate their own share). A cancel-extension line counts only the part of it used so far (2026-12-12: a write-off had charged terminated modules to the end of a longer window than they had, and still-cancelling ones their whole extension up front). Written by `arrears.write_off_abandoned`, which the access sweep runs after terminating: it VOIDS the abandoned renewal (at Stripe and locally, so the portal's "Due Immediately" and *Retry* drop it) and records the rows `owed`, once no company on the invoice is still past due (a module the customer cancelled during the window, still `scheduled_cancel`, owes its share then too, plus the used part of any extension line of its own - summed into its one row); a void that fails is tried again on the next sweep. Such a `scheduled_cancel` module that owes is kept through `reactivate` too, never `renew`: `renew` (`reactivate_module`) refuses it with a 409, and `reactivate-quote` / `reactivate` accept it (`reactivation.owing_cancelling_codes`, which also counts what the write-off is about to record): one invoice of its unpaid days and the rest of the period, then the row is `active` again with its cancel extension cleared and the other cancelling modules' extensions repriced; the card carries `arrears_owed` for it. `settled` (with `settled_invoice_id`) by the reactivation invoice that charged them; never deleted - a company that never comes back keeps what it owes. Cancel-extension lines on the voided renewal are recorded whole against their module. One-off for modules terminated before this: `manage.py backfill_arrears` (dry run; `--apply` writes and voids) |
-| `subscription_audit_log` | every state change, before/after, actor (`arrears_recorded` and `reactivate` since 2026-12-12) |
+| `subscription_arrears` | (minty-db v0.30, the owner 2026-12-12) the unpaid days of a terminated past-due module, one row per failed invoice, company and module. **No longer written since 2026-12-21** (the module is `suspended` and owes its failed month in full; see "Suspended, and coming back" above); `backfill_suspended` marks the rows still `owed` as `settled` with no invoice. Kept for the history: never deleted |
+| `subscription_audit_log` | every state change, before/after, actor (`arrears_recorded` 2026-12-12 - 2026-12-21, `reactivate` since 2026-12-12, `suspend` since 2026-12-21) |
 | `subscription_email_log` | the dedup ledger of the notification emails |
 
 **The one write outside the domain:** `entity_function_map.is_enabled` / `enabled_at` /
