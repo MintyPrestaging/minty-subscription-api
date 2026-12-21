@@ -50,12 +50,14 @@ the payer rule; the one exception, Stripe's return leg `checkout-complete`, was 
 other hosted-Stripe actions on 2026-10-01.
 
 Since 2026-10-08 "no payer yet" is the ordinary state of a company running a free trial, not a
-brief moment during onboarding: starting a trial is free and establishes no subscriber
-(`payer_user_id` is NULL), so until someone confirms billing EVERY admin may act — including
-`activate-subscription`, the act that establishes the payer. That act is a compare-and-set
-(`store.establish_entity_payer`, `payer_user_id IS NULL` in the WHERE), so two admins racing
-cannot both win: the loser is refused 409 rather than told it worked. Afterwards the ordinary
-rule carries it, and nobody but the payer may act.
+brief moment during onboarding: starting a trial is free and establishes no payer
+(`payer_user_id` is NULL). It still has a subscriber: until billing is confirmed only the person
+`entities.subscriber_user_id` names may act (owner, 2026-11-13, replacing "every admin may act
+while nobody pays") — including `activate-subscription`, the act that establishes the payer,
+which makes only that subscriber the payer. That act is a compare-and-set
+(`store.establish_entity_payer`, `payer_user_id IS NULL` in the WHERE), so it cannot open two
+billing relationships: a second attempt is refused 409 rather than told it worked. Afterwards
+nobody but the payer may act (subscription-api keeps `subscriber_user_id` on the payer).
 
 ## Refresh
 
