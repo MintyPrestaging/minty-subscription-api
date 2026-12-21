@@ -302,9 +302,10 @@ def billing_withdraw(request):
     user, 2026-12-21): undoes ``/billing/authorize`` for this company, so its trials lapse at
     their end instead of converting. The card and its billing account stay (other companies may
     be on them); see ``checkout.withdraw_onboarding_billing``. Only the subscriber, as for
-    authorize. Idempotent."""
+    authorize; a company billed even once is refused 409 (its card changes on the Billing page).
+    Idempotent."""
     from billing.services import store as sub_store
-    from billing.services.checkout import withdraw_onboarding_billing
+    from billing.services.checkout import CheckoutError, withdraw_onboarding_billing
 
     payload = body(request)
     try:
@@ -316,6 +317,8 @@ def billing_withdraw(request):
         return error("Only this entity's subscriber can change its billing.", 403)
     try:
         withdraw_onboarding_billing(entity.id, uid)
+    except CheckoutError as exc:  # 409: a company billed even once keeps its card
+        return error(exc.message, exc.status)
     except Exception:
         logger.exception("onboarding billing: could not take {} off its card", entity.id)
         return error("Could not remove the card. Please try again.", 500)

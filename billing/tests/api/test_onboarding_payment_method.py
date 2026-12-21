@@ -441,6 +441,28 @@ def test_only_the_companys_subscriber_may_withdraw_its_billing(client, user, oth
     assert store.card_for_entity(str(entity.id), str(user.id)) == "pm_on_file"
 
 
+@pytest.mark.parametrize("phase", ["active", "past_due", "scheduled_cancel"])
+def test_withdraw_refuses_a_company_that_has_been_billed(client, user, entity, on_account, phase):
+    """Security review 2026-12-21: without this, a payer could take a PAYING company off its card
+    and renewals would skip it ("no payment method nominated") while the module stays on. The
+    Remove is for the wizard's trials only; a company billed even once keeps its card."""
+    from django.utils import timezone
+
+    from billing.services import store
+
+    store.upsert_module_row(
+        str(entity.id), "PETTY_CASH", str(user.id), phase=phase, first_billed_at=timezone.now()
+    )
+
+    res = post_json(client, "/api/onboarding/billing/withdraw", {"entity_id": str(entity.id)}, **bearer(user))
+
+    assert res.status_code == 409
+    assert res.json() == {
+        "error": "This entity is already billed. Change its card on the Billing page."
+    }
+    assert store.card_for_entity(str(entity.id), str(user.id)) == "pm_on_file"
+
+
 def test_withdraw_reports_a_surprise_in_its_own_words(client, user, entity, monkeypatch):
     from billing.services import checkout
 

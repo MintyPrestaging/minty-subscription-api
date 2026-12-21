@@ -74,6 +74,10 @@ TRIAL_PERIOD_DAYS = 30
 # against the code. Named because a bare 200 in a billing path reads as a magic number.
 HTTP_OK = 200
 
+#: The refusal when onboarding's Remove names a company that has been billed (security review,
+#: 2026-12-21): a paying company keeps its card; it is changed on minty-web's Billing page.
+ALREADY_BILLED_KEEPS_CARD = "This entity is already billed. Change its card on the Billing page."
+
 #: The refusal when billing is authorised for a company on no billing account. The web
 #: matches it to open the Billing Accounts picker. ``moduleChanges.ts`` classifies the
 #: 402 with /choose a (card|billing account)/i, so the wording is load-bearing.
@@ -298,13 +302,20 @@ def withdraw_onboarding_billing(entity_id, user_id) -> list[str]:
     (``store.confirmed_payer_for_entity``), so finalize then confirms nothing and the trials lapse
     at their end, like a skipped sheet. Trials already confirmed (All Set's sheet) are unconfirmed
     one module at a time - ``confirmed_at`` cleared, a 'cancel' consent row, an audit row - and keep
-    running to their end. Returns the modules unconfirmed; idempotent."""
+    running to their end. Returns the modules unconfirmed; idempotent.
+
+    A company BILLED EVEN ONCE is refused 409 (security review, 2026-12-21): its card is what its
+    renewals charge, and without a nomination they skip it while the module stays on - a payer
+    could stop paying. Its card changes on minty-web's Billing page, never comes off here."""
     entity_id, user_id = str(entity_id), str(user_id)
     now = clock.now()
     changed = []
     with transaction.atomic():
+        rows = store.module_rows_for_entity(entity_id)
+        if any(row.first_billed_at is not None for row in rows):
+            raise CheckoutError(ALREADY_BILLED_KEEPS_CARD, status=409)
         store.clear_nomination_for_entity(entity_id, user_id)
-        for row in store.module_rows_for_entity(entity_id):
+        for row in rows:
             if (
                 row.phase != PHASE_TRIAL
                 or getattr(row, "confirmed_at", None) is None

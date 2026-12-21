@@ -351,7 +351,11 @@ A trial continues after its end only when THAT module was confirmed and its cons
   already confirmed gets `confirmed_at` cleared, a `cancel` consent row (source `onboarding`) and
   a `cancel` audit row (phase stays `trial`). The company consent row stays as history. Onboarding's
   `GET /payment-method` `has_billing_consent` is therefore CONFIRMED billing (consent AND
-  nomination), so All Set offers _Add Payment Now_ again. Idempotent.
+  nomination), so All Set offers _Add Payment Now_ again. Idempotent. **A company billed even once
+  is refused** 409 "This entity is already billed. Change its card on the Billing page."
+  (`ALREADY_BILLED_KEEPS_CARD`; security review 2026-12-21): renewals skip a company with no
+  nomination while its module stays on, so taking a paying company off its card would stop it
+  being charged.
 - A handover gives the new payer one `activate` row (source `transfer`) per continuing module.
 - Existing data: `minty_db/schema/patches/2026-12-11_per_module_consent_backfill.sql` keeps
   today's outcome (consented trials confirmed at their consent's time, plus an `activate` row

@@ -1012,7 +1012,7 @@
     },
     "/api/onboarding/billing/withdraw": {
       "post": {
-        "description": "Body ``{entity_id}`` -> ``{\"has_billing_consent\": false}``. Step 2's Remove on the card (the\nuser, 2026-12-21): undoes ``/billing/authorize`` for this company, so its trials lapse at\ntheir end instead of converting. The card and its billing account stay (other companies may\nbe on them); see ``checkout.withdraw_onboarding_billing``. Only the subscriber, as for\nauthorize. Idempotent.",
+        "description": "Body ``{entity_id}`` -> ``{\"has_billing_consent\": false}``. Step 2's Remove on the card (the\nuser, 2026-12-21): undoes ``/billing/authorize`` for this company, so its trials lapse at\ntheir end instead of converting. The card and its billing account stay (other companies may\nbe on them); see ``checkout.withdraw_onboarding_billing``. Only the subscriber, as for\nauthorize; a company billed even once is refused 409 (its card changes on the Billing page).\nIdempotent.",
         "operationId": "billing_api_onboarding_billing_withdraw",
         "parameters": [],
         "responses": {
