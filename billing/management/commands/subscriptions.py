@@ -10,7 +10,7 @@
     run-renewals          bill payers whose period has ended; DRY unless --issue
                           (--user ID, repeatable; --limit N)
     retry-dunning         retry declined renewals on schedule (--limit N)
-    notify-trial-ending   warn payers whose trial ends in --days-before days (default 3)
+    notify-trial-ending   warn subscribers at D-7 / D-3 / D-1 before a trial ends (--days-before, default 7)
     notify-onboarding     remind whoever stopped setting a company up, 1, 3 and 7 days on
     sweep-access          reconcile module access with the subscriptions
     reconcile-customers   report (or --repair) payers whose Stripe customer has no mapping
@@ -66,7 +66,7 @@ class Command(BaseCommand):
                             help="close-trials / run-renewals / retry-dunning / notify-trial-ending / "
                                  "notify-onboarding: at most N")
         parser.add_argument("--days-before", type=int, default=None, dest="days_before",
-                            help="notify-trial-ending (default 3) / run-daily: the trial warning window")
+                            help="notify-trial-ending (default 7) / run-daily: the trial warning window")
         parser.add_argument("--user", action="append", dest="users", default=[],
                             help="run-renewals: bill only these payer ids (repeatable)")
 
@@ -209,7 +209,7 @@ class Command(BaseCommand):
     def _job_notify_trial_ending(self, *, days_before, limit, **_):
         from billing.services.checkout import notify_trials_ending
 
-        result = notify_trials_ending(days_before=3 if days_before is None else days_before, limit=limit)
+        result = notify_trials_ending(days_before=7 if days_before is None else days_before, limit=limit)
         warned = result["warned"]
         self.stdout.write(f"Warned {len(warned)} payer(s) about a trial ending.")
         for item in warned:

@@ -159,10 +159,10 @@ SWEEP_STEPS = (SWEEP_ACCESS, SWEEP_TOUCHED)
 # case there is access restored a day late rather than revoked a day early.
 SWEEP_BLOCKERS = (CLOSE_TRIALS, RUN_RENEWALS)
 
-# How many days ahead of ``trial_end`` the warning email goes out. Matches the CLI
-# default; it is a notification window, not a money rule, so it does not live in
-# ``billing_policy`` with the ones that are.
-DEFAULT_DAYS_BEFORE = 3
+# How many days ahead of ``trial_end`` the warning emails look: 7, the D-7 checkpoint of the
+# trial-ending reminder (D-7, D-3, D-1; the owner, 2026-12-21). Matches the CLI default; it is
+# a notification window, not a money rule, so it does not live in ``billing_policy``.
+DEFAULT_DAYS_BEFORE = 7
 
 # A stable 64-bit key for ``pg_try_advisory_lock``. Derived from a name rather than
 # hard-coded so it is obvious what it belongs to, and from ``sha256`` rather than

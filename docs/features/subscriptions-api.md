@@ -240,6 +240,8 @@ anything is written or attached). Stored rows are not rewritten.
 | POST | `/subscriptions/transfer/cancel` | `my_transfer_cancel_api` | withdraw an offer |
 | POST | `/subscriptions/transfer/resend` | — (added 2026-12-14) | 07-C's *Resend request*, `{transfer}`: the same `subscriber_transfer_requested` email again (an invitee: at the invited address, with the invitation link), **no limit** (owner, 2026-12-14). Nothing on the offer changes - `expires_at` and `created_at` stay. Only the person who asked, while `pending` (`cancel_transfer`'s guards; 422 otherwise). Each send has its own dedupe key (`transfer-<id>-requested-resend-<uuid>`) and an audit row `transfer_resent`. `subscriber-options`' `pending_transfer` also carries **`to_email`** (the recipient's address, or the invitation's) for 07-C's "sent to <name> (<email>)" |
 | GET | `/subscriptions/transfers` | `my_transfers_api` | offers made TO me |
+| GET | `/subscriptions/trial-reminder` | — (added 2026-12-21) | the hub's trial-ending pop-up: `{companies: [{id, name, trial_ends_on, checkpoint, is_subscriber, subscriber_name}]}` - my companies whose trial will not convert and is at a checkpoint, where I am the subscriber or accountant and up, minus the checkpoints I closed, earliest end first (`trial_reminders.companies_for`; see "The trial-ending reminder"). A failure answers no companies, logged |
+| POST | `/subscriptions/trial-reminder/dismiss` | — (added 2026-12-21) | its *Remind me later* / *Got it*: `{entity_ids}` → `{closed}`; closes the current checkpoint for the companies in my reminder (the key is worked out by the server; other ids are ignored), one `notice_dismissal` row each. 400 when `entity_ids` is not a non-empty list of strings |
 | GET | `/subscriptions/transfers/{transfer_id}/company` | — (added 2026-12-14) | the offered company's module page model, read by the offer's recipient before they are a member; 404 for anyone else or a closed offer |
 | GET | `/subscriptions/transfers/{transfer_id}/quote` | — (added 2026-12-15) | 07-D's charge: `{quote}` — `transfers.quote_for_offer` → `quote_transfer` priced on `?codes=` (comma-separated, omitted = all) against `?billing_group_id=` (the caller's own account), with `charge_when` (`now` / `renewal` / `paid_through`) and `charge_on` from `charge_timing`, the accept's own rule. `quote` null when nothing ticked is charged for. 404 for anyone else's offer or account, or a closed offer. The inbox rows' `quote` carries the same two fields |
 | GET | `/invoices/{invoice_id}/breakdown` | — (**new**, 2026-09-25) | 08-B's "Billing Breakdown · Download csv": ONE invoice, company by company - a row per line it charged (the subscription, the monthly rate that line was priced at, the days it paid for, what was charged; a credit negative, a zero line left out). The days and rate are the ones the line RECORDED when it was issued (`subscription_invoice_line.period_start` / `period_end` / `unit_amount`, schema item 23, same day - written by whatever priced it: a renewal is the whole period at its plan's price; a mid-period start or upgrade, and the credit for the plan it replaced, run from the change to the period's end; a cancellation extension runs from the paid-through date to its access end at the rate the cancellation priced it at - the marginal step for a module leaving a bundle). An extension priced at two rates recorded none: its row shows the rate its days add up to. A line issued BEFORE then is read back from how its kind is priced (`portal.build_invoice_breakdown`) - an extension's end from the module's `app_access_until` while the row still holds it, left out (null) once a resume has cleared it, never guessed. Someone else's invoice, or a malformed id, is 404; the web writes the CSV |
@@ -643,7 +645,7 @@ inside a scope): `tick` (what a cron will call — full at the full hour, light 
 `run-daily --mode full|light [--issue] [--days-before N]`, `close-trials [--limit N]`,
 `run-renewals [--issue] [--user ID]… [--limit N]` (DRY by default — the only job whose flag moves
 money; `run-daily` without `--issue` still converts due trials, retries dunning and sweeps),
-`retry-dunning [--limit N]`, `notify-trial-ending [--days-before 3] [--limit N]`,
+`retry-dunning [--limit N]`, `notify-trial-ending [--days-before 7] [--limit N]`,
 `notify-onboarding [--limit N]` (the setup reminder, below), `sweep-access`,
 `reconcile-customers [--repair]`, `revoke-ungranted [--apply]` (deliberate only; dry unless `--apply`;
 the ORM rewrite of Flask's two raw statements — `billing/tests/engine/test_revoke_ungranted.py`).
@@ -1157,19 +1159,37 @@ because from that instant "Pay now" is refused. Every read behind a date is its 
 taken before the dedupe claim, so a failed one sends the email without that detail and never
 leaves the claim's transaction broken.
 
-**Who is warned that a trial ends (2026-11-19).** `checkout.notify_trials_ending` warns the
-trial's payer; with no payer yet it falls back to the company's subscriber
-(`store.subscriber_for_entity`: `entities.subscriber_user_id`, its creator or whoever it was
-handed to) - but only for a trial started on or after 2026-11-13 (`SUBSCRIBER_RULE_FROM`, the
-subscriber rule's start, against the trial rows' `created_at`). That covers every new company and
-an older one that finishes setup now (resuming the wizard gives its creator the subscriber; the
-trial starts at finalize). Trials opened before it - the 4 Nov load - are skipped `no_subscriber`
-even when the company holds a subscriber (owner: who holds those companies is not decided). Without a
-payer there is no card or consent, so it is always the "action needed" email. The card it checks
-is the one put on THIS company (`_trial_has_card(payer, entity_id)` → `store.card_for_entity`),
-the only card the conversion charges: before 2026-11-19 it asked whether the payer had any card
-in Stripe, so a card saved for another company skipped the warning as `will_convert` and the
-trial then expired unwarned.
+**The trial-ending reminder (the owner, 2026-12-21; the standing rule for every trial).** A
+company whose running trial will not convert is reminded at three checkpoints counted in calendar
+days on its own calendar (Hong Kong unless it says otherwise) from its trial end: **D-7** (4-7 days
+left), **D-3** (2-3) and **D-1** (1 day, or the end day for the pop-up) - no shifting for weekends
+or holidays. The rule is one module, `billing/services/trial_reminders.py`, read by both channels:
+- **In scope:** a running trial (phase `trial`; a cancelled trial says nothing) of a company not
+  archived, that will not convert - `trial_reminders.needs_action`, the trial-end job's own test:
+  every trial confirmed with its module consent standing for the payer (`store.trial_confirmed`)
+  and a card on THIS company (`_trial_has_card` → `store.card_for_entity`). A card alone does not
+  count; once the company activates it drops out of every checkpoint still to come.
+- **Email** (`checkout.notify_trials_ending`, job `notify-trial-ending`, window 7 days): to the
+  SUBSCRIBER - the payer, else `entities.subscriber_user_id` (every company has one, the 4 Nov load
+  included; the 2026-11-13 `SUBSCRIBER_RULE_FROM` gate is gone) - at their own address, the
+  company's business email only when they have none (`notify.address_for`). Each company gets the
+  latest checkpoint due today, once: dedupe key `{subscriber}:{entity}:{codes}:{trial end}:{d7|d3|d1}`,
+  so a run that missed days sends only the checkpoint now due. The end day itself is left to
+  `close-trials`. A company already sent the old one-off D-3 (its key without a checkpoint) is not
+  sent D-3 again (`already_sent`). Skips are reported: `no_subscriber`, `staff` (a subscriber on
+  `oliveandvinehk.com` / `dailyminty.com`), `will_convert`, `already_sent`, `error`. Words by
+  checkpoint (`notify._trial_ending`, same design 2205:384): D-7 "Your Minty free trial ends on
+  4 Jan", D-3 "... ends in 3 days" (the real count when late), D-1 "... ends tomorrow" plus "Your
+  modules will stop when it ends."; the body "From 4 January 2027, your Minty subscription will
+  move to a paid plan." / "To keep using Minty without interruption, please add a payment card and
+  activate your subscription."; the button "Add a card" to the company's Manage subscriptions.
+  `manage.py preview_emails --only trial_ending,trial_ending:d3,trial_ending:d1` shows all three.
+- **Pop-up** (minty-web's company list): `GET /api/me/subscriptions/trial-reminder` and `POST
+  .../dismiss` (the portal routes table). Only the caller's approved companies; the subscriber
+  always, whatever their role, otherwise accountant and up (`SUBSCRIPTION_VIEW`); never Minty's own
+  people. "Remind me later" / "Got it" write `notice_dismissal` (minty-db v0.34) with the key
+  `trial_ending:{entity}:{trial end YYYY-MM-DD}:{d7|d3|d1}`, so the next checkpoint or a later
+  trial asks again.
 
 **The setup reminder (2026-10-01, this service only - Flask never had it).** One email that is not
 about money: `onboarding_reminder`, "Finish setting up {entity name} on Minty" (no name: "Finish setting up your entity on Minty") (Figma frame 2969:1368
@@ -1206,8 +1226,8 @@ each already carrying `billing_group_id`) go, when the account is THIS payer's, 
 EVERY company on the account shares (`store.shared_business_email`: blanks skipped, case
 ignored, two different addresses mean none - one company's inbox never gets another's
 charges; "the companies on it" are the ones 08-B lists, so a company that has left is never
-mailed), else the payer. Trial ending goes to its company's business email (onboarding step 1),
-else the payer; the handover notices always go to the person. Anything that fails to read -
+mailed), else the payer. Trial ending goes to the subscriber's own address, else its company's
+business email (onboarding step 1); the handover notices always go to the person. Anything that fails to read -
 logged - goes to the payer. The same `account_email` is the invoice PDF's Bill to email and
 the accounts read's `bill_to_email`, so the inbox an email reaches is the one its invoice
 names. (The notice template draws no greeting, so the address is all that changes.) Dedupe

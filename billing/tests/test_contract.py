@@ -60,6 +60,8 @@ ADDED_PORTAL_PATHS = {
     "/subscriptions/transfer/invite",
     "/subscriptions/transfers/{transfer_id}/company",
     "/subscriptions/transfers/{transfer_id}/quote",
+    "/subscriptions/trial-reminder",
+    "/subscriptions/trial-reminder/dismiss",
     "/billing/accounts",
     "/billing/accounts/update",
     "/billing/accounts/default-card",
@@ -117,8 +119,8 @@ def test_the_portal_carries_flasks_paths_less_invite_admin():
     # Every one of Flask's is still here, but invite-admin (replaced 2026-12-12, by the owner).
     assert FLASK_PORTAL_PATHS <= served
     assert "/subscriptions/invite-admin" not in served
-    # Flask's fifteen operations kept plus the twelve added paths (one operation each).
-    assert len(ME_ROUTES) == 27
+    # Flask's fifteen operations kept plus the fourteen added paths (one operation each).
+    assert len(ME_ROUTES) == 29
     assert ("GET", "/billing/entity-payment-method") in ME_ROUTES
     assert ("POST", "/billing/entity-payment-method") in ME_ROUTES
 

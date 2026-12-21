@@ -866,6 +866,48 @@
         ]
       }
     },
+    "/api/me/subscriptions/trial-reminder": {
+      "get": {
+        "description": "``{\"companies\": [{id, name, trial_ends_on, checkpoint, is_subscriber, subscriber_name}]}``:\nthe caller's companies whose trial will not convert and is at a checkpoint (D-7, D-3, D-1),\nwhere they are the subscriber or accountant and up, minus the checkpoints they closed\n(``trial_reminders.companies_for``). Advisory: a failure answers no companies, logged - the\ncompany list must still open.",
+        "operationId": "billing_api_me_my_trial_reminder",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "SelfBearerAuth": []
+          }
+        ],
+        "summary": "The trial-ending pop-up's companies",
+        "tags": [
+          "Payer portal"
+        ]
+      }
+    },
+    "/api/me/subscriptions/trial-reminder/dismiss": {
+      "post": {
+        "description": "``{\"entity_ids\": [...]}`` -> ``{\"closed\": [...]}``: the pop-up stays closed for these\ncompanies until their next checkpoint, on every device. Only companies in the caller's\nreminder right now are closed; the rest are ignored. 400 when ``entity_ids`` is not a\nnon-empty list.",
+        "operationId": "billing_api_me_my_trial_reminder_dismiss",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "SelfBearerAuth": []
+          }
+        ],
+        "summary": "Close the trial-ending pop-up",
+        "tags": [
+          "Payer portal"
+        ]
+      }
+    },
     "/api/onboarding/billing/accounts": {
       "get": {
         "description": "GET -> ``{accounts: [{id, billing_email, billing_company, default_id, cards[]}], …}``.\nPOST ``{payment_method, billing_email?, billing_company?}`` opens an account on a card the\npayer already holds (ownership proven first); it authorises nothing.",
