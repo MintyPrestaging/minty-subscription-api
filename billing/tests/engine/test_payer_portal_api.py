@@ -1003,7 +1003,9 @@ def subscriber_options(app, monkeypatch):
         monkeypatch.setattr(sub_store, "payer_for_entity", lambda _e: payer_id)
         if members is not None:
             monkeypatch.setattr(
-                portal, "_member_candidates", lambda _e: [portal._person(m) for m in members]
+                portal,
+                "_member_candidates",
+                lambda _e, _viewer=None: [portal._person(m) for m in members],
             )
         return portal
 

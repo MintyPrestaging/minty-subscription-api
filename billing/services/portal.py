@@ -29,6 +29,7 @@ import re
 from datetime import UTC, datetime
 
 from minty_db.models import CountryInfo, Entity, EntityFunction, User
+from minty_shared.staff import hides, shown_person
 
 from billing.services import display
 from billing.services._log import logger
@@ -452,6 +453,13 @@ def _person(user, user_id=None) -> dict:
     }
 
 
+def _shown(viewer, user, person: dict) -> dict:
+    """``person`` (``_person``'s dict for ``user``) as ``viewer`` may see it: one of Minty's own
+    is "Minty Support" with no address to a customer (the owner, 2026-12-21)."""
+    name, email = shown_person(viewer, user, person["name"], person["email"])
+    return {**person, "name": name, "email": email}
+
+
 def _member_companies(user_id) -> dict[str, dict]:
     """``{entity_id: {"rows": {code: row}, "payer": id | None, "subscriber": id | None,
     "can_manage": bool}}`` for the
@@ -611,7 +619,10 @@ def build_payer_subscriptions(
             return subscriber
         if company["subscriber"] is None:
             return None
-        return _person(other_payers.get(company["subscriber"]), company["subscriber"])
+        holder = other_payers.get(company["subscriber"])
+        # Named as the viewer may see them, BEFORE search and sort read the row: a customer
+        # can neither see nor find one of Minty's own by their name or address.
+        return _shown(payer, holder, _person(holder, company["subscriber"]))
     # The account-level figure for the summary block: the earliest date anything on this
     # payer's account is paid through. (F5: the summary used to read the LAST company's
     # per-card ``paid_through`` from the loop below - undefined for a payer with no
@@ -776,9 +787,10 @@ def build_payer_subscriptions(
 # filter.
 
 
-def _member_candidates(entity_id) -> list[dict]:
+def _member_candidates(entity_id, viewer=None) -> list[dict]:
     """Approved members of ``entity_id`` with live accounts, each with ``role`` and
-    ``is_admin`` (``role_at_least(..., admin)``: a super_admin is an admin too)."""
+    ``is_admin`` (``role_at_least(..., admin)``: a super_admin is an admin too). Minty's own
+    people are left out unless ``viewer`` is one of them (the owner, 2026-12-21)."""
     from minty_db.models import UserEntity
 
     from core.policy import Role, role_at_least
@@ -798,7 +810,10 @@ def _member_candidates(entity_id) -> list[dict]:
         rows = [
             (people[uid], role)
             for uid, role in memberships
-            if uid in people and people[uid].approved is True
+            if uid in people
+            and people[uid].approved is True
+            # One company's members, already read in full: Minty's own are dropped here.
+            and not hides(viewer, people[uid])
         ]
     except Exception:
         logger.exception("portal: could not read members of entity %s", entity_id)
@@ -837,7 +852,8 @@ def build_subscriber_options(user_id, entity_id) -> dict | None:
     if payer_id is None or str(payer_id) != str(user_id):
         return None
 
-    current = _person(_by_pk(User, payer_id), payer_id)
+    viewer = _by_pk(User, payer_id)  # the caller: checked above to be the subscriber
+    current = _person(viewer, payer_id)
 
     # The day this company's money runs to - the footer's "paid up until ...". Advisory, like
     # the pending read below: the screen renders without it (the sentence is simply left off),
@@ -853,7 +869,7 @@ def build_subscriber_options(user_id, entity_id) -> dict | None:
     # entity at all. A list missing the person the banner says is being billed
     # contradicts the banner.
     rest = sorted(
-        (c for c in _member_candidates(entity.id) if c["id"] != current["id"]),
+        (c for c in _member_candidates(entity.id, viewer) if c["id"] != current["id"]),
         key=lambda c: (c["name"] or c["email"] or "").lower(),
     )
 
@@ -922,6 +938,11 @@ def build_subscriber_options(user_id, entity_id) -> dict | None:
             logger.exception("portal: could not price a handover for %s", entity.id)
             blockers, quotes, inherited = [], {}, {}
 
+    # Who a pending offer went to, as the caller may see them (the owner, 2026-12-21).
+    to_name, to_email = (
+        transfers.shown_recipient(pending, viewer) if pending is not None else ("", "")
+    )
+
     return {
         "entity": {"entity_id": str(entity.id), "entity_name": entity.name or ""},
         # The day the outgoing payer's money stops covering the company. It is a fact about
@@ -950,9 +971,9 @@ def build_subscriber_options(user_id, entity_id) -> dict | None:
                 "id": pending.id,
                 "to_user_id": pending.to_user_id,
                 # Named here: an invitee (invite + transfer) is on no list until they join.
-                "to_name": transfers._recipient_name(pending),
+                "to_name": to_name,
                 # Their address, said beside the name (07-C, the owner 2026-12-14).
-                "to_email": transfers.recipient_email(pending),
+                "to_email": to_email,
                 "status": pending.status,
                 "since": pending.created_at,
             }
@@ -1010,6 +1031,9 @@ def invite_and_transfer(user_id, entity_id, email: str, *, send) -> tuple[bool, 
     user = _by_pk(User, user_id)
     if not has_permission(user, Permission.USER_INVITE, str(entity.id)):
         return False, "You don't have permission to invite people to this entity.", None
+    if hides(user, {"email": address}):
+        # One of Minty's team, in or not: a customer cannot invite them (the owner, 2026-12-21).
+        return False, transfers.TEAM_ADDRESS_REFUSED, None
 
     # A member already? Matched the way the invitation would be (accounts-api
     # ``create_invitation``: email, then username), case ignored.

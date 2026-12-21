@@ -227,6 +227,31 @@ holds on `me` `billing/payment-methods/confirm` (with or without `billing_group_
 on `onboarding` `billing/payment-methods/confirm` and `POST billing/accounts` (both before
 anything is written or attached). Stored rows are not rewritten.
 
+**Minty's own team is invisible to customers** (the owner, 2026-12-21; `minty_shared.staff`,
+minty-shared v0.37). A person whose `email`, `username` or `xero_email` is on
+`@oliveandvinehk.com` or `@dailyminty.com` (exact domain, case ignored) is one of the team; a
+viewer who is not - judged by their own user row, never by anything the client sends - is a
+customer. Nothing stored changes; only what a customer is sent:
+
+- `GET /me/subscriptions/subscriber-options`: the team are not among the `candidates`
+  (`portal._member_candidates(entity, viewer)`); a `pending_transfer` to one has `to_name` "Minty
+  Support" and `to_email` "" (an invitation to a team address counts too).
+- `POST /me/subscriptions/transfer` naming one of the team in `to_user`: the very answer a
+  non-member gets, **422** "That person isn't a member of this entity any more." (`offer_check`
+  asks `transfers.hidden_from` first) - nothing is written, and the reply gives nothing away. "Invite
+  someone new" with any team address, already in the entity or not, is refused with accounts-api's
+  sentence "This address can't be invited. Contact Minty Support if you need help."
+  (`transfers.TEAM_ADDRESS_REFUSED`; nothing sent, nothing written, nothing revealed). An offer to the team made before 2026-12-21 still shows them as "Minty Support".
+- Wherever something names one of the team, a customer reads `name` "Minty Support" and `email`
+  "" (`shown_person`): the subscriber on `GET /me/subscriptions` (set before `q` and the sort read
+  it, so a customer can neither find them by their real name or address nor sort by it), `payer`
+  on `GET /entities/{id}/modules` (and the offered company's page) and on `GET
+  /entities/{id}/subscription-notice`, `subscriber_name` on the trial reminder, `from_name` on
+  `GET /me/subscriptions/transfers`, `who` in `transfer_outcomes`, the `to_name` of an offer
+  returned to its sender, and the handover emails' `from_name` / `to_name` when the email's
+  reader is a customer. Ids are unchanged.
+- The team see everyone as before.
+
 ### `me` — the payer portal (`/api/me`, `SelfBearerAuth`)
 
 | Method | Path | Flask origin (`routes/portal.py`) | Answers |
@@ -1187,7 +1212,8 @@ or holidays. The rule is one module, `billing/services/trial_reminders.py`, read
 - **Pop-up** (minty-web's company list): `GET /api/me/subscriptions/trial-reminder` and `POST
   .../dismiss` (the portal routes table). Only the caller's approved companies; the subscriber
   always, whatever their role, otherwise accountant and up (`SUBSCRIPTION_VIEW`); never Minty's own
-  people. "Remind me later" / "Got it" write `notice_dismissal` (minty-db v0.34) with the key
+  people (`minty_shared.staff.is_staff`). A subscriber who is one of the team is named "Minty
+  Support" in `subscriber_name` (the rule under "2. The API"). "Remind me later" / "Got it" write `notice_dismissal` (minty-db v0.34) with the key
   `trial_ending:{entity}:{trial end YYYY-MM-DD}:{d7|d3|d1}`, so the next checkpoint or a later
   trial asks again.
 

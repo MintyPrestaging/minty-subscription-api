@@ -23,6 +23,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+from minty_shared.staff import (  # noqa: F401 - re-exported: checkout asks ``is_staff`` here
+    STAFF_DOMAINS,
+    is_staff,
+    is_staff_address,
+    shown_person,
+)
+
 from billing.services import clock, store
 from billing.services._log import logger
 
@@ -30,9 +37,6 @@ D7, D3, D1 = "d7", "d3", "d1"
 
 #: How far ahead the reminder looks: the D-7 checkpoint's first day.
 DAYS_AHEAD = 7
-
-#: Minty's own people (the owner, 2026-12-21): never reminded, by email or pop-up.
-STAFF_DOMAINS = ("oliveandvinehk.com", "dailyminty.com")
 
 NOTICE_PREFIX = "trial_ending"
 
@@ -68,22 +72,6 @@ def notice_key(entity_id, ends: date, point: str) -> str:
     return f"{NOTICE_PREFIX}:{entity_id}:{ends:%Y-%m-%d}:{point}"
 
 
-def is_staff_address(address) -> bool:
-    """Whether ``address`` is on one of Minty's own domains (case ignored)."""
-    domain = (address or "").strip().rsplit("@", 1)[-1].lower() if "@" in (address or "") else ""
-    return domain in STAFF_DOMAINS
-
-
-def is_staff(user) -> bool:
-    """Whether this person is one of Minty's own, by any address they sign in or are mailed by."""
-    if user is None:
-        return False
-    return any(
-        is_staff_address(getattr(user, name, None))
-        for name in ("email", "username", "xero_email")
-    )
-
-
 def needs_action(entity_id, rows, payer=None) -> dict:
     """``{"needs_card", "needs_consent"}`` for a company's running trials: either one true means
     the trial ends instead of converting. The SAME conditions the trial-end job applies
@@ -109,6 +97,15 @@ def _person_name(user) -> str:
         p for p in ((user.first_name or "").strip(), (user.last_name or "").strip()) if p
     )
     return name or (user.email or "").strip() or (user.username or "").strip()
+
+
+def _subscriber_name(viewer, subscriber_id) -> str:
+    """The subscriber's name as ``viewer`` may see it: "Minty Support" when the subscriber is
+    one of Minty's own and the viewer is not (the owner, 2026-12-21)."""
+    from minty_db.models import User
+
+    person = store._by_pk(User, subscriber_id) if subscriber_id else None
+    return shown_person(viewer, person, _person_name(person))[0]
 
 
 def _running_rows(entity_ids, now) -> dict[str, list]:
@@ -182,9 +179,7 @@ def companies_for(user_id, *, include_dismissed: bool = False) -> list[dict]:
             "trial_ends_on": ends.isoformat(),
             "checkpoint": point,
             "is_subscriber": mine,
-            "subscriber_name": "" if mine else _person_name(
-                store._by_pk(User, subscriber) if subscriber else None
-            ),
+            "subscriber_name": "" if mine else _subscriber_name(user, subscriber),
             "_key": notice_key(entity_id, ends, point),
         })
 
