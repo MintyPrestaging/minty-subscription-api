@@ -441,6 +441,37 @@ def test_removing_the_card_after_the_trials_started_unconfirms_them(shop):
     assert store.card_for_entity(str(entity.id), str(owner.id)) is None
 
 
+def test_removing_the_card_touches_only_that_entity(shop):
+    """The user, 2026-12-21: Remove unticks ONE entity. Another entity of the same payer, on the
+    same card, keeps its nomination, its confirmed trials and its consent."""
+    owner, entity = shop
+
+    from billing.services import checkout, store
+
+    currency = seed_currency("HKD")
+    other = make_entity(
+        owner, name="Second Shop", modules=(PC, PR),
+        currency=currency, country=seed_country(currency),
+    )
+    for company in (entity, other):
+        _on_account(owner, company)
+        checkout.start_trials_for_enabled_modules(company, _user(owner.id))
+        checkout.authorize_entity_billing(company, _user(owner.id))
+        store.establish_entity_payer(company.id, owner.id)
+        checkout.confirm_onboarding_modules(str(company.id), str(owner.id), str(owner.id))
+
+    checkout.withdraw_onboarding_billing(entity.id, owner.id)
+
+    assert store.card_for_entity(str(entity.id), str(owner.id)) is None
+    assert store.card_for_entity(str(other.id), str(owner.id)) == "pm_card"
+    assert store.confirmed_payer_for_entity(other.id) == str(owner.id)
+    for code in (PC, PR):
+        assert not store.trial_confirmed(_row(entity, code))
+        assert store.trial_confirmed(_row(other, code)) is True
+        assert [c.action for c in _consents(other, code)] == ["activate"]
+        assert _audit(other, code, "cancel") == []
+
+
 def test_removing_the_card_twice_changes_nothing_the_second_time(shop):
     owner, entity = shop
     _on_account(owner, entity)
