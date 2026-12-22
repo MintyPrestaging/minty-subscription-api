@@ -84,6 +84,7 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from minty_shared import logctx
+from minty_shared.django.ui_events import record_job_error
 
 from billing.services._log import logger
 
@@ -487,6 +488,8 @@ def run_daily(
             # Django's autocommit a failed job leaves nothing staged.)
             failed_jobs.add(name)
             logger.exception("subscriptions: {} failed", name)
+            # A job_error row (ui_event, 2026-12-22): "run-renewals" -> scheduler_run_renewals.
+            record_job_error(f"scheduler_{name.replace('-', '_')}", exc)
             results.append({"job": name, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
             continue
 

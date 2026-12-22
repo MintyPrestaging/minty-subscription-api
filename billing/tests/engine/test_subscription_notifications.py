@@ -209,15 +209,19 @@ def test_one_claim_row_per_notification_not_one_per_attempt(app, db_session, mai
 # ---------------------------------------------------------------------------
 
 
-def test_a_dead_mail_server_does_not_raise(app, db_session, mail):
+def test_a_dead_mail_server_does_not_raise(app, db_session, mail, monkeypatch):
     from billing.services import notify
 
+    recorded = []
+    monkeypatch.setattr(notify, "record_job_error", lambda name, exc, **kw: recorded.append((name, kw)))
     with app.app_context():
         payer = _make_payer(db_session)
         mail.fail = True
         assert notify.notify(
             payer, notify.RENEWAL_FAILED, dedupe_key="k", context={"total": 40000}
         ) is False
+    # A job_error row per event (ui_event): the error and the payer, never the address.
+    assert recorded == [("email_renewal_failed", {"user_id": payer})]
 
 
 def test_no_mail_configured_does_not_raise(app, db_session, settings):

@@ -95,6 +95,7 @@ from django.core.mail import EmailMultiAlternatives
 from django.core.mail.message import SafeMIMEMultipart
 from django.db import IntegrityError, transaction
 from django.template.loader import render_to_string
+from minty_shared.django.ui_events import record_job_error
 
 from billing.services import clock, display
 from billing.services._log import logger
@@ -1302,6 +1303,8 @@ def notify(user_id, event: str, *, dedupe_key: str, context: dict | None = None)
             row.error = str(exc)[:500]
             row.save(update_fields=["recipient", "error"])
             logger.error("notify: failed to send {} to {}: {}", event, address, exc)
+            # A job_error row per event (ui_event, 2026-12-22): the error, never the address.
+            record_job_error(f"email_{event}", exc, user_id=user_id)
             return False
 
         row.status = STATUS_SENT
@@ -1312,11 +1315,12 @@ def notify(user_id, event: str, *, dedupe_key: str, context: dict | None = None)
         else:
             logger.info("notify: sent {} to {} ({})", event, address, dedupe_key)
         return True
-    except Exception:
+    except Exception as exc:
         # The outermost guard. Nothing about a notification may propagate into a caller
         # that is in the middle of billing somebody. (Flask rolled its session back here;
         # under autocommit there is nothing staged to roll back.)
         logger.exception("notify: unexpected failure sending {}", event)
+        record_job_error(f"email_{event}" if event in _COPY else "email_billing", exc, user_id=user_id)
         return False
 
 
