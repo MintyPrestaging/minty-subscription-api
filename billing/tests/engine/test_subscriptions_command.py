@@ -147,7 +147,7 @@ def test_run_daily_without_a_key_reports_per_job_and_finishes(monkeypatch):
         entity_id=entity.id, function_code="PETTY_CASH", payer_user_id=owner.id, phase="trial",
         trial_end=datetime(2020, 1, 1, tzinfo=UTC),  # long due: close-trials will ask Stripe
     )
-    out = run("run-daily", "--mode", "full")
+    out = run("run-daily", "--mode", "full", "--trial-reminders")
     assert "No --issue" in out
     assert "Daily pass" in out
     # nothing raised out of the command; every job has a line

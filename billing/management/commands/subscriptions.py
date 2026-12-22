@@ -5,6 +5,7 @@
                           pass otherwise (Part 3 moves the trigger to a Render Cron Job
                           running exactly this; nothing else changes)
     run-daily             the pass, --mode full|light, the RENEWAL step dry unless --issue
+                          (--trial-reminders: the trial-ending emails first, as at 10:00)
                           (--days-before N for the trial warning window)
     close-trials          end app-level trials whose term is up (--limit N)
     run-renewals          bill payers whose period has ended; DRY unless --issue
@@ -69,9 +70,12 @@ class Command(BaseCommand):
                             help="notify-trial-ending (default 7) / run-daily: the trial warning window")
         parser.add_argument("--user", action="append", dest="users", default=[],
                             help="run-renewals: bill only these payer ids (repeatable)")
+        parser.add_argument("--trial-reminders", action="store_true", dest="trial_reminders",
+                            help="run-daily: send the trial-ending emails first (the scheduler does "
+                                 "this only at SUBSCRIPTION_TRIAL_REMINDER_HOUR)")
 
     def handle(self, *args, job: str, mode: str, issue: bool, apply: bool, repair: bool,
-               limit, days_before, users, **options):
+               limit, days_before, users, trial_reminders=False, **options):
         from minty_shared import logctx
 
         from billing.services import _context
@@ -80,13 +84,14 @@ class Command(BaseCommand):
         logctx.start_trace()
         with _context.scope(), logctx.log_step(f"command.subscriptions.{job}"):
             runner(mode=mode, issue=issue, apply=apply, repair=repair, limit=limit,
-                   days_before=days_before, users=users)
+                   days_before=days_before, users=users, trial_reminders=trial_reminders)
 
     # ---- the pass -------------------------------------------------------------------------
 
     def _job_tick(self, *, mode, **_):
         """What a cron job calls. Picks the pass the scheduler would have run at this hour
-        (the full pass at SUBSCRIPTION_SCHEDULER_FULL_HOUR, the light one otherwise) and runs
+        (the full pass at SUBSCRIPTION_SCHEDULER_FULL_HOUR, the light one otherwise; the
+        trial-ending emails first at SUBSCRIPTION_TRIAL_REMINDER_HOUR) and runs
         it under the lock, issuing. Exits 0 whether or not there was anything to do."""
         from datetime import datetime
         from zoneinfo import ZoneInfo
@@ -94,14 +99,14 @@ class Command(BaseCommand):
         from billing import scheduler
 
         hour = datetime.now(ZoneInfo(settings.SUBSCRIPTION_SCHEDULER_TZ)).hour
-        chosen = FULL if hour == settings.SUBSCRIPTION_SCHEDULER_FULL_HOUR % 24 else LIGHT
-        result = scheduler.run_pass_now(mode=chosen)
+        chosen, trial_reminders = scheduler.pass_for_hour(hour)
+        result = scheduler.run_pass_now(mode=chosen, trial_reminders=trial_reminders)
         if result is None:
             self.stdout.write(f"tick: {chosen} pass not run (another holder, or it raised)")
             return
         self._report_pass(result, issue=True)
 
-    def _job_run_daily(self, *, mode, issue, days_before, **_):
+    def _job_run_daily(self, *, mode, issue, days_before, trial_reminders=False, **_):
         """The pass the scheduler runs, runnable by hand.
 
         THIS IS NOT A DRY RUN WITHOUT ``--issue``: the flag gates ONE of the jobs (the
@@ -117,7 +122,7 @@ class Command(BaseCommand):
             if not acquired:
                 self.stdout.write("A pass is already running elsewhere. Nothing done.")
                 return
-            result = daily.run_daily(clock.now(), issue=issue, mode=mode, **kwargs)
+            result = daily.run_daily(clock.now(), issue=issue, mode=mode, trial_reminders=trial_reminders, **kwargs)
         self._report_pass(result, issue=issue)
 
     def _report_pass(self, result: dict, *, issue: bool) -> None:

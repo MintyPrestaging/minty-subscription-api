@@ -100,6 +100,10 @@ SUBSCRIPTION_SCHEDULER_ENABLED = _flag("SUBSCRIPTION_SCHEDULER_ENABLED", False)
 SUBSCRIPTION_SCHEDULER_LIGHT = _flag("SUBSCRIPTION_SCHEDULER_LIGHT", True)
 SUBSCRIPTION_SCHEDULER_TZ = os.environ.get("SUBSCRIPTION_SCHEDULER_TZ") or "Asia/Hong_Kong"
 SUBSCRIPTION_SCHEDULER_FULL_HOUR = int(os.environ.get("SUBSCRIPTION_SCHEDULER_FULL_HOUR") or 5) % 24
+# The hour (SUBSCRIPTION_SCHEDULER_TZ) the trial-ending emails go out - D-7, D-3 and D-1 (the user,
+# 2026-12-22: 05:00 is too early for customers; around 10:00 Hong Kong). Only that email moves:
+# every billing job stays in the full pass at SUBSCRIPTION_SCHEDULER_FULL_HOUR.
+SUBSCRIPTION_TRIAL_REMINDER_HOUR = int(os.environ.get("SUBSCRIPTION_TRIAL_REMINDER_HOUR") or 10) % 24
 
 # ---------------------------------------------------------------------------
 # Cross-service: the Flask app. Identity and the company are Flask's until Part 3, so

@@ -36,6 +36,12 @@ and the order is the whole point:
 (The full pass also opens with ``notify-onboarding``, the "finish setting up your company"
 reminder. It reads and writes no billing state, so it goes first, where nothing waits on it.)
 
+``notify-trial-ending`` is NOT in the full pass any more (the user, 2026-12-22: 05:00 is too
+early for a customer's inbox). It runs in the pass at ``SUBSCRIPTION_TRIAL_REMINDER_HOUR``
+(10:00 Hong Kong; ``run_daily(trial_reminders=True)``), still first and still before
+``close-trials`` - so a trial ending that day is never warned about minutes before it ends.
+Every billing job keeps the full pass's hour.
+
 * ``close-trials`` before ``run-renewals``, so a trial that converts today is billed by
   today's pass rather than waiting a month;
 * ``retry-dunning`` after ``run-renewals``, so a renewal that fails this morning is
@@ -118,10 +124,11 @@ COLLECT_TRANSFERS = "collect-transfers"
 
 FULL = "full"
 LIGHT = "light"
+# Only the trial-ending emails: the reminder hour's pass when the light passes are switched off.
+REMINDERS = "reminders"
 
 JOB_ORDER = (
     NOTIFY_ONBOARDING,
-    NOTIFY_TRIAL_ENDING,
     CLOSE_TRIALS,
     # BEFORE the renewal. A stranded handover has already been paid for, and completing
     # it writes the claim that keeps the entity off this run's invoice — left until
@@ -149,7 +156,7 @@ LIGHT_ORDER = (
     SWEEP_TOUCHED,
 )
 
-STEP_ORDER = {FULL: JOB_ORDER, LIGHT: LIGHT_ORDER}
+STEP_ORDER = {FULL: JOB_ORDER, LIGHT: LIGHT_ORDER, REMINDERS: ()}
 
 # Both sweeps answer to the same skip rule.
 SWEEP_STEPS = (SWEEP_ACCESS, SWEEP_TOUCHED)
@@ -432,6 +439,7 @@ def run_daily(
     issue: bool,
     mode: str = FULL,
     days_before: int = DEFAULT_DAYS_BEFORE,
+    trial_reminders: bool = False,
 ) -> dict:
     """Run a pass. Returns a summary; never raises for a job that failed.
 
@@ -453,10 +461,15 @@ def run_daily(
     clock, and so every step in one pass agrees about what time it is — which is not a
     nicety: the sweep and the renewal MUST judge ``paid_through`` against the same instant
     or the sweep revokes a payer the renewal is about to bill.
+
+    ``trial_reminders`` puts ``notify-trial-ending`` first: the pass at
+    ``SUBSCRIPTION_TRIAL_REMINDER_HOUR`` sets it, no other.
     """
     steps = STEP_ORDER.get(mode)
     if steps is None:
-        raise ValueError(f"unknown pass mode {mode!r}; expected {FULL!r} or {LIGHT!r}")
+        raise ValueError(f"unknown pass mode {mode!r}; expected one of {sorted(STEP_ORDER)}")
+    if trial_reminders:
+        steps = (NOTIFY_TRIAL_ENDING, *steps)
 
     results: list[dict] = []
     summaries: dict[str, dict] = {}

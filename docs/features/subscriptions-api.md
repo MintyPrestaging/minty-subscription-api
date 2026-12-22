@@ -656,9 +656,14 @@ Read-only mirrors: `user`, `user_entity`, `entities`, `entity_function`, `countr
 
 `billing/scheduler.py` — the port of Minty's `services/app_runtime/scheduler.py`, in-process by
 decision until Part 3's Terraform. FULL pass at `SUBSCRIPTION_SCHEDULER_FULL_HOUR` (05:00
-`Asia/Hong_Kong`): close trials, raise renewals, retry dunning, notify trial-ending, sweep access
-for everyone. LIGHT pass every hour except the full one: close trials and raise renewals, sweep
-the payers touched. Gated by `SUBSCRIPTION_SCHEDULER_ENABLED` alone (in dev: ON here and OFF in
+`Asia/Hong_Kong`): close trials, raise renewals, retry dunning, sweep access for everyone. LIGHT
+pass every hour except the full one: close trials and raise renewals, sweep the payers touched.
+**The trial-ending emails have their own hour (the user, 2026-12-22: 05:00 is too early for
+customers):** `SUBSCRIPTION_TRIAL_REMINDER_HOUR` (default 10, `Asia/Hong_Kong`) - a third job,
+`subscriptions-trial-reminders`, runs `notify-trial-ending` first and then that hour's light pass
+(`scheduler.pass_for_hour`; the full pass if both hours are equal; the emails alone if light
+passes are off). Every billing job keeps the full pass's hour. `tick` picks the same pass.
+Pinned by `billing/tests/engine/test_trial_reminder_hour.py`. Gated by `SUBSCRIPTION_SCHEDULER_ENABLED` alone (in dev: ON here and OFF in
 Minty's `.env` since 2026-10-05 - Flask's engine lacks this one's fixes; Flask's scheduler was
 deleted 2026-10-06, so this is the only one); started from
 `billing.apps.ready()` in the web process only (never from a management command, the test
@@ -672,9 +677,9 @@ proven on Postgres). Known costs, kept on purpose: an in-memory job store, so a 
 next light pass by up to an hour and **a deploy after 05:00 HKT loses that day's full pass**; a
 paused instance runs nothing.
 
-The pass itself is `billing/services/daily.py::run_daily(now, issue, mode)` — the job order
-`notify-onboarding → notify-trial-ending → close-trials → repair-transfers → collect-transfers → run-renewals →
-retry-dunning → sweep-access` (light: `close-trials → repair-transfers → collect-transfers →
+The pass itself is `billing/services/daily.py::run_daily(now, issue, mode, trial_reminders)` — the job order
+`notify-onboarding → close-trials → repair-transfers → collect-transfers → run-renewals →
+retry-dunning → sweep-access`, with `notify-trial-ending` first when `trial_reminders` (light: `close-trials → repair-transfers → collect-transfers →
 run-renewals → sweep-touched`), each job caught on its own, a sweep skipped when a job that
 grants entitlement failed before it. Both transfer jobs run **before** the renewal and for
 mirrored reasons: `repair-transfers` writes a claim for money already collected, and
@@ -706,7 +711,7 @@ failure skips the card as "processor unavailable; retrying next pass", with no e
 
 `manage.py subscriptions <job>`, the port of `flask subscriptions` (ASCII output, every job
 inside a scope): `tick` (what a cron will call — full at the full hour, light otherwise),
-`run-daily --mode full|light [--issue] [--days-before N]`, `close-trials [--limit N]`,
+`run-daily --mode full|light [--issue] [--days-before N] [--trial-reminders]` (the trial-ending emails first, as the 10:00 pass does), `close-trials [--limit N]`,
 `run-renewals [--issue] [--user ID]… [--limit N]` (DRY by default — the only job whose flag moves
 money; `run-daily` without `--issue` still converts due trials, retries dunning and sweeps),
 `retry-dunning [--limit N]`, `notify-trial-ending [--days-before 7] [--limit N]`,
@@ -1233,7 +1238,8 @@ or holidays. The rule is one module, `billing/services/trial_reminders.py`, read
   every trial confirmed with its module consent standing for the payer (`store.trial_confirmed`)
   and a card on THIS company (`_trial_has_card` → `store.card_for_entity`). A card alone does not
   count; once the company activates it drops out of every checkpoint still to come.
-- **Email** (`checkout.notify_trials_ending`, job `notify-trial-ending`, window 7 days): to the
+- **Email** (`checkout.notify_trials_ending`, job `notify-trial-ending`, window 7 days; sent at
+  `SUBSCRIPTION_TRIAL_REMINDER_HOUR`, 10:00 Hong Kong, since 2026-12-22 - was 05:00 with the full pass): to the
   SUBSCRIBER - the payer, else `entities.subscriber_user_id` (every company has one, the 4 Nov load
   included; the 2026-11-13 `SUBSCRIBER_RULE_FROM` gate is gone) - at their own address, the
   company's business email only when they have none (`notify.address_for`). Each company gets the

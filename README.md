@@ -71,7 +71,8 @@ bodies say `{"error": …}` with Flask's status codes (`core/exceptions.py`).
 
 `billing/scheduler.py` is the port of Minty's `services/app_runtime/scheduler.py`: an
 APScheduler thread started from `billing.apps.ready()` in the web process only, a FULL pass
-at `SUBSCRIPTION_SCHEDULER_FULL_HOUR` (05:00 Hong Kong) and a LIGHT pass every other hour,
+at `SUBSCRIPTION_SCHEDULER_FULL_HOUR` (05:00 Hong Kong) and a LIGHT pass every other hour, the
+trial-ending emails (D-7 / D-3 / D-1) at `SUBSCRIPTION_TRIAL_REMINDER_HOUR` (10:00 Hong Kong, first in that hour's pass),
 gated by `SUBSCRIPTION_SCHEDULER_ENABLED` alone. Two gunicorn
 workers start two timers; the pass's Postgres advisory lock (`daily.daily_lock`) lets one run.
 Known costs, kept on purpose until Part 3's Terraform: the job store is in memory, so a
