@@ -1301,8 +1301,8 @@ as `recipient_for`, so a replay never mails a real billing address. Pinned in
 
 ## 7. Configuration
 
-`.env.example` is the list. `APP_ENV` (`development` | `production`, the default; `DEBUG`
-follows it); the scheduler switches; `SECRET_KEY` (shared, verify only); `DATABASE_URL` with
+`.env.example` is the list. `APP_ENV` (`development` (local only) | `staging` (hosted) |
+`production`, the default; anything else refuses to boot; `DEBUG` in development only); the scheduler switches; `SECRET_KEY` (shared, verify only); `DATABASE_URL` with
 `?schema=` (default `pettycashv3`, a setting never a literal — `config/dburl.py`,
 `billing/tests/test_schema_name.py`); `STRIPE_*`; `SMTP_URL` /
 `SUBSCRIPTION_FROM` / `ONBOARDING_FROM`; `ACCOUNTS_API_URL` (the forwarded call;

@@ -105,7 +105,7 @@ minty-accounts-api's authentication.md section 3.3 is the whole design.
 
 ## Configuration
 
-`SECRET_KEY` (shared), `APP_ENV` (`DEBUG` is `APP_ENV == "development"`), `?schema=` on
+`SECRET_KEY` (shared), `APP_ENV` (`development` local only, `staging` hosted, `production`; `DEBUG` is `APP_ENV == "development"`), `?schema=` on
 `DATABASE_URL` → `DB_SCHEMA` (the `search_path`), `MINTY_WEB_URL` / `PAYMENT_REQUEST_WEB_URL` /
 `PETTY_CASH_WEB_URL` (minty-petty-cash-web's launch page reads the subscription notice, since
 2026-10-19) / `ACCOUNTS_API_PUBLIC_URL` / `CORS_ALLOWED_ORIGINS` (the browser origins), `ACCOUNTS_API_URL` (the one

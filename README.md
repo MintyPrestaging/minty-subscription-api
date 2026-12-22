@@ -97,8 +97,8 @@ python manage.py export_openapi                         # rewrite docs/openapi.j
 In the docker stack (`Minty/docker/stack`) it is the `subscription-api` service on port 8000.
 A host that injects `PORT` (Render) is honoured: the image runs gunicorn on `${PORT:-8000}`.
 
-The environment (`.env.example` is the full list): `APP_ENV` (`development` | `production`, the
-default; `DEBUG` follows it), `SECRET_KEY`, `ALLOWED_HOSTS`, `DATABASE_URL` (`?schema=`, default
+The environment (`.env.example` is the full list): `APP_ENV` (`development` (local only) | `staging`
+(hosted) | `production`, the default; anything else refuses to boot; `DEBUG` in development only), `SECRET_KEY`, `ALLOWED_HOSTS`, `DATABASE_URL` (`?schema=`, default
 `pettycashv3`; `config/dburl.py`), `SMTP_URL` (`smtp://` STARTTLS / `smtps://` SSL, `?timeout=`;
 unset = console backend; `config/smtpurl.py`), `SUBSCRIPTION_FROM` /
 `ONBOARDING_FROM` (both required, no fallback), `STRIPE_SECRET_KEY`,
