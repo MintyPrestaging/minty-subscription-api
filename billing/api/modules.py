@@ -213,9 +213,9 @@ def _module_page(entity, user, eid: str, zone_name: str):
         subscriber = _by_pk(User, str(subscriber_id))
         payer = _person(subscriber, subscriber_id)
         # One of Minty's own is "Minty Support", no address, to a customer (the owner,
-        # 2026-12-21).
+        # 2026-12-21) - but never the entity's own subscriber, which this is (2026-12-22).
         payer["name"], payer["email"] = shown_person(
-            user, subscriber, payer["name"], payer["email"]
+            user, subscriber, payer["name"], payer["email"], subscriber=subscriber_id
         )
 
     # The lapsed-trial restart screen. None on an ordinary page. Computed AFTER

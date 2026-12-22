@@ -7,10 +7,13 @@ neither domain, judged by their own user row - never sees them:
 * left out of the handover's candidate list (``subscriber-options``);
 * named by id in a handover offer: the very answer a non-member gets (422, the same sentence),
   so the reply gives nothing away;
-* wherever something names one - the subscriber on the list, the module page, the notice and
-  the trial reminder, a handover's sender, recipient or outcome, the handover emails - they
-  are "Minty Support" with no address, and the list's search does not find them by their real
-  name or address.
+* wherever something names one - a handover's sender, recipient or outcome, the handover
+  emails - they are "Minty Support" with no address.
+
+THE ENTITY'S SUBSCRIBER IS NEVER HIDDEN FROM THAT ENTITY (the owner, 2026-12-22): a team member
+who holds its subscription (``store.subscriber_for_entity``) is named and found like anyone else
+- on the list (and its search), the module page, the notice, the trial reminder, a handover they
+send and the emails naming them. Once they stop holding it they are hidden again.
 
 The team see everyone as before. Nothing stored changes.
 """
@@ -237,22 +240,27 @@ def _rows(client, person, q=""):
     return response.json()["entities"]
 
 
-def test_the_list_names_a_team_subscriber_minty_support_to_a_customer(client, shop):
+def test_the_list_names_a_team_subscriber_to_a_customer(client, shop):
     entity, people = shop
     _designate(entity, people["staff"])
 
     [row] = _rows(client, people["cara"])
 
-    assert (row["subscriber"]["name"], row["subscriber"]["email"]) == (SUPPORT, "")
+    assert (row["subscriber"]["name"], row["subscriber"]["email"]) == (
+        "Jo Staff",
+        "Jo@DailyMinty.com",
+    )
     assert row["subscriber_set"] is True
 
 
 @pytest.mark.parametrize("q", ["dailyminty", "Jo Staff", "jo@"])
-def test_a_customer_cannot_find_a_team_subscriber_by_their_name(client, shop, q):
+def test_a_customer_finds_a_team_subscriber_by_their_name(client, shop, q):
     entity, people = shop
     _designate(entity, people["staff"])
 
-    assert _rows(client, people["cara"], q) == []
+    [row] = _rows(client, people["cara"], q)
+
+    assert row["subscriber"]["name"] == "Jo Staff"
 
 
 def test_the_team_see_a_team_subscriber(client, shop):
@@ -302,18 +310,18 @@ def _page(client, person, entity):
     return response.json()
 
 
-def test_the_module_page_names_a_team_subscriber_minty_support(client, shop, page_services):
+def test_the_module_page_names_a_team_subscriber(client, shop, page_services):
     entity, people = shop
     _designate(entity, people["staff"])
 
     customer = _page(client, people["cara"], entity)["payer"]
     team = _page(client, people["xero_staff"], entity)["payer"]
 
-    assert (customer["name"], customer["email"]) == (SUPPORT, "")
+    assert (customer["name"], customer["email"]) == ("Jo Staff", "Jo@DailyMinty.com")
     assert (team["name"], team["email"]) == ("Jo Staff", "Jo@DailyMinty.com")
 
 
-def test_the_notice_names_a_team_subscriber_minty_support(shop, monkeypatch):
+def test_the_notice_names_a_team_subscriber(shop, monkeypatch):
     from billing.services import entity_modules, notices
 
     entity, people = shop
@@ -323,11 +331,11 @@ def test_the_notice_names_a_team_subscriber_minty_support(shop, monkeypatch):
     customer = notices.build_subscription_notices(str(entity.id), people["cara"].id)["payer"]
     team = notices.build_subscription_notices(str(entity.id), people["xero_staff"].id)["payer"]
 
-    assert customer == {"name": SUPPORT, "email": ""}
+    assert customer == {"name": "Jo Staff", "email": "Jo@DailyMinty.com"}
     assert team == {"name": "Jo Staff", "email": "Jo@DailyMinty.com"}
 
 
-def test_the_trial_reminder_names_a_team_subscriber_minty_support(client, shop):
+def test_the_trial_reminder_names_a_team_subscriber(client, shop):
     entity, people = shop
     _designate(entity, people["staff"])
 
@@ -335,13 +343,13 @@ def test_the_trial_reminder_names_a_team_subscriber_minty_support(client, shop):
 
     assert response.status_code == 200
     [company] = response.json()["companies"]
-    assert (company["is_subscriber"], company["subscriber_name"]) == (False, SUPPORT)
+    assert (company["is_subscriber"], company["subscriber_name"]) == (False, "Jo Staff")
 
 
 # --- a handover between the team and a customer -----------------------------------------------
 
 
-def test_an_offer_from_the_team_is_from_minty_support(client, shop, quiet):
+def test_an_offer_from_a_team_subscriber_names_them(client, shop, quiet):
     from billing.services import transfers
 
     entity, people = shop
@@ -353,7 +361,7 @@ def test_an_offer_from_the_team_is_from_minty_support(client, shop, quiet):
 
     assert response.status_code == 200
     [offer] = response.json()["transfers"]
-    assert offer["from_name"] == SUPPORT
+    assert offer["from_name"] == "Jo Staff"
 
 
 def test_a_team_members_answer_is_minty_supports_to_a_customer(shop, quiet, monkeypatch):
@@ -372,7 +380,38 @@ def test_a_team_members_answer_is_minty_supports_to_a_customer(shop, quiet, monk
     assert outcome["who"] == SUPPORT
 
 
-def test_the_handover_emails_name_minty_support_to_a_customer(shop, sent, monkeypatch):
+def test_a_team_member_who_took_it_on_is_named_until_they_hand_it_on(shop, quiet, monkeypatch):
+    """Shown once they accept and become the subscriber; hidden again once it moves on."""
+    from billing.services import portal, transfers
+
+    entity, people = shop
+    _designate(entity, people["owner"])
+    offer = _offer_made_before_the_rule(
+        monkeypatch, people["owner"].id, entity.id, people["staff"].id
+    )
+    ok, message, accepted = transfers.respond_to_transfer(
+        people["staff"].id, offer["id"], accept=True
+    )
+    assert ok, message
+    [outcome] = portal.build_payer_subscriptions(people["owner"].id)["transfer_outcomes"]
+    assert outcome["who"] == "Jo Staff"
+    assert (
+        transfers._as_dict(
+            transfers.SubscriptionTransfer.objects.get(id=offer["id"]), people["owner"]
+        )["to_name"]
+        == "Jo Staff"
+    )
+
+    ok, message, onward = transfers.offer_transfer(people["staff"].id, entity.id, people["cara"].id)
+    assert ok, message
+    ok, message, _ = transfers.respond_to_transfer(people["cara"].id, onward["id"], accept=True)
+    assert ok, message
+
+    [outcome] = portal.build_payer_subscriptions(people["owner"].id)["transfer_outcomes"]
+    assert outcome["who"] == SUPPORT
+
+
+def test_the_handover_emails_name_a_team_subscriber_and_hide_the_rest(shop, sent, monkeypatch):
     from billing.services import notify, transfers
 
     entity, people = shop
@@ -381,7 +420,7 @@ def test_the_handover_emails_name_minty_support_to_a_customer(shop, sent, monkey
     assert ok, message
     [(to, event, context)] = sent
     assert (to, event) == (str(people["cara"].id), notify.SUBSCRIBER_TRANSFER_REQUESTED)
-    assert context["from_name"] == SUPPORT
+    assert context["from_name"] == "Jo Staff"  # the subscriber, shown to their entity
 
     # Cara (a customer) offered it back to the team before the rule; the team member declines.
     transfers.respond_to_transfer(people["cara"].id, offer["id"], accept=True)
@@ -393,7 +432,16 @@ def test_the_handover_emails_name_minty_support_to_a_customer(shop, sent, monkey
     transfers.respond_to_transfer(people["staff"].id, offer["id"], accept=False)
     to, event, context = sent[-1]
     assert (to, event) == (str(people["cara"].id), notify.SUBSCRIBER_TRANSFER_DECLINED)
-    assert context["to_name"] == SUPPORT
+    assert context["to_name"] == SUPPORT  # never the subscriber: still hidden
+
+    # Offered again, and this time accepted: the new subscriber is named to the customer.
+    offer = _offer_made_before_the_rule(
+        monkeypatch, people["cara"].id, entity.id, people["staff"].id
+    )
+    transfers.respond_to_transfer(people["staff"].id, offer["id"], accept=True)
+    to, event, context = sent[-1]
+    assert (to, event) == (str(people["cara"].id), notify.SUBSCRIBER_TRANSFER_ACCEPTED)
+    assert context["to_name"] == "Jo Staff"
 
 
 def test_the_handover_emails_between_the_team_name_the_team(shop, sent):

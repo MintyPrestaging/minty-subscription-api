@@ -479,10 +479,13 @@ def _person(user, user_id=None) -> dict:
     }
 
 
-def _shown(viewer, user, person: dict) -> dict:
+def _shown(viewer, user, person: dict, *, subscriber=None) -> dict:
     """``person`` (``_person``'s dict for ``user``) as ``viewer`` may see it: one of Minty's own
-    is "Minty Support" with no address to a customer (the owner, 2026-12-21)."""
-    name, email = shown_person(viewer, user, person["name"], person["email"])
+    is "Minty Support" with no address to a customer (the owner, 2026-12-21), unless they are
+    ``subscriber``, the entity's subscriber, who is never hidden from it (2026-12-22)."""
+    name, email = shown_person(
+        viewer, user, person["name"], person["email"], subscriber=subscriber
+    )
     return {**person, "name": name, "email": email}
 
 
@@ -646,9 +649,15 @@ def build_payer_subscriptions(
         if company["subscriber"] is None:
             return None
         holder = other_payers.get(company["subscriber"])
-        # Named as the viewer may see them, BEFORE search and sort read the row: a customer
-        # can neither see nor find one of Minty's own by their name or address.
-        return _shown(payer, holder, _person(holder, company["subscriber"]))
+        # Named as the viewer may see them, BEFORE search and sort read the row. This is the
+        # entity's subscriber, whom its members always see and find, one of Minty's own
+        # included (the owner, 2026-12-22).
+        return _shown(
+            payer,
+            holder,
+            _person(holder, company["subscriber"]),
+            subscriber=company["subscriber"],
+        )
     # The account-level figure for the summary block: the earliest date anything on this
     # payer's account is paid through. (F5: the summary used to read the LAST company's
     # per-card ``paid_through`` from the loop below - undefined for a payer with no

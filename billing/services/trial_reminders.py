@@ -100,12 +100,12 @@ def _person_name(user) -> str:
 
 
 def _subscriber_name(viewer, subscriber_id) -> str:
-    """The subscriber's name as ``viewer`` may see it: "Minty Support" when the subscriber is
-    one of Minty's own and the viewer is not (the owner, 2026-12-21)."""
+    """The subscriber's name. Always the real one: the entity's subscriber is never hidden from
+    that entity, even when they are one of Minty's own (the owner, 2026-12-22)."""
     from minty_db.models import User
 
     person = store._by_pk(User, subscriber_id) if subscriber_id else None
-    return shown_person(viewer, person, _person_name(person))[0]
+    return shown_person(viewer, person, _person_name(person), subscriber=subscriber_id)[0]
 
 
 def _running_rows(entity_ids, now) -> dict[str, list]:

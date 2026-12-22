@@ -243,13 +243,19 @@ customer. Nothing stored changes; only what a customer is sent:
   sentence "This address can't be invited. Contact Minty Support if you need help."
   (`transfers.TEAM_ADDRESS_REFUSED`; nothing sent, nothing written, nothing revealed). An offer to the team made before 2026-12-21 still shows them as "Minty Support".
 - Wherever something names one of the team, a customer reads `name` "Minty Support" and `email`
-  "" (`shown_person`): the subscriber on `GET /me/subscriptions` (set before `q` and the sort read
-  it, so a customer can neither find them by their real name or address nor sort by it), `payer`
-  on `GET /entities/{id}/modules` (and the offered company's page) and on `GET
-  /entities/{id}/subscription-notice`, `subscriber_name` on the trial reminder, `from_name` on
-  `GET /me/subscriptions/transfers`, `who` in `transfer_outcomes`, the `to_name` of an offer
-  returned to its sender, and the handover emails' `from_name` / `to_name` when the email's
-  reader is a customer. Ids are unchanged.
+  "" (`shown_person`): `from_name` on `GET /me/subscriptions/transfers`, `who` in
+  `transfer_outcomes`, the `to_name` of an offer returned to its sender, and the handover emails'
+  `from_name` / `to_name` when the email's reader is a customer. Ids are unchanged.
+- **The entity's subscriber is never hidden from that entity** (the owner, 2026-12-22;
+  minty-shared v0.40's `subscriber=`): a team member who is `store.subscriber_for_entity` (the
+  payer once billing is confirmed, else `entities.subscriber_user_id`) is named with their real
+  name and email everywhere - the subscriber on `GET /me/subscriptions` (and `q` and the sort find
+  them by it), `payer` on `GET /entities/{id}/modules` and `GET
+  /entities/{id}/subscription-notice`, `subscriber_name` on the trial reminder, and in the
+  handover reads and emails above whenever the person named is the subscriber at that moment (the
+  sender of a request; a recipient once they have accepted). Anyone who is not the current
+  subscriber stays hidden: a pending offer's recipient, one who declined, a former subscriber once
+  it has moved on. The candidates, the non-member answer and the invite refusal are unchanged.
 - The team see everyone as before.
 
 ### `me` — the payer portal (`/api/me`, `SelfBearerAuth`)
@@ -1245,8 +1251,9 @@ or holidays. The rule is one module, `billing/services/trial_reminders.py`, read
 - **Pop-up** (minty-web's company list): `GET /api/me/subscriptions/trial-reminder` and `POST
   .../dismiss` (the portal routes table). Only the caller's approved companies; the subscriber
   always, whatever their role, otherwise accountant and up (`SUBSCRIPTION_VIEW`); never Minty's own
-  people (`minty_shared.staff.is_staff`). A subscriber who is one of the team is named "Minty
-  Support" in `subscriber_name` (the rule under "2. The API"). "Remind me later" / "Got it" write `notice_dismissal` (minty-db v0.34) with the key
+  people (`minty_shared.staff.is_staff`). A subscriber who is one of the team is named by
+  their real name in `subscriber_name` (the entity's subscriber is never hidden from it, owner
+  2026-12-22; the rule under "2. The API"). "Remind me later" / "Got it" write `notice_dismissal` (minty-db v0.34) with the key
   `trial_ending:{entity}:{trial end YYYY-MM-DD}:{d7|d3|d1}`, so the next checkpoint or a later
   trial asks again.
 

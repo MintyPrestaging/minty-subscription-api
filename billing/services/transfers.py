@@ -495,8 +495,14 @@ def incoming_transfers_payload(user_id) -> list[dict]:
                 # MODULE_VIEW gates it at CASHIER, so the admin being asked to pay can
                 # read it — deciding is not the same as managing.
                 "settings_path": f"/entity/settings/module/{offer.entity_id}",
-                # One of Minty's own is "Minty Support" to a customer (the owner, 2026-12-21).
-                "from_name": shown_person(viewer, asker, _display_name(asker))[0],
+                # One of Minty's own is "Minty Support" to a customer (the owner, 2026-12-21),
+                # unless they are the entity's subscriber (2026-12-22).
+                "from_name": shown_person(
+                    viewer,
+                    asker,
+                    _display_name(asker),
+                    subscriber=store.subscriber_for_entity(offer.entity_id),
+                )[0],
                 # False when nobody has confirmed this company's billing yet (owner,
                 # 2026-11-13): accepting only makes the recipient its subscriber - no billing
                 # account is asked for, nothing is charged, and they confirm billing when they
@@ -565,9 +571,13 @@ def _recipient_person(offer):
 def shown_recipient(offer, viewer) -> tuple[str, str]:
     """``(name, email)`` of whom the offer went to, as ``viewer`` may see them: "Minty Support"
     and no address when they are one of Minty's own and the viewer is not (the owner,
-    2026-12-21)."""
+    2026-12-21) - unless they are the entity's subscriber now, having accepted (2026-12-22)."""
     return shown_person(
-        viewer, _recipient_person(offer), _recipient_name(offer), recipient_email(offer)
+        viewer,
+        _recipient_person(offer),
+        _recipient_name(offer),
+        recipient_email(offer),
+        subscriber=store.subscriber_for_entity(offer.entity_id),
     )
 
 
@@ -2050,8 +2060,11 @@ def _notify(offer, kind: str, *, resend: bool = False) -> None:
             "to_name": _recipient_person(offer),
         }
         # Who reads it: the person asked (or the invited address), else the payer who asked.
-        # One of Minty's own is "Minty Support" to a customer (the owner, 2026-12-21).
+        # One of Minty's own is "Minty Support" to a customer (the owner, 2026-12-21), unless
+        # they are the entity's subscriber as it is sent (2026-12-22): the sender of a request,
+        # the recipient of an accepted one.
         reader = people["to_name"] if kind == "requested" else people["from_name"]
+        subscriber = store.subscriber_for_entity(offer.entity_id)
         names = {}
         for key, person in people.items():
             if not isinstance(person, User):
@@ -2066,6 +2079,7 @@ def _notify(offer, kind: str, *, resend: bool = False) -> None:
                 ).strip()
                 or getattr(person, "username", None)
                 or (_recipient_name(offer) if key == "to_name" else "an admin"),
+                subscriber=subscriber,
             )[0]
         # Names who the button is for (``notify.recipient_hint``): opened while someone else
         # is signed in, accounts-api asks instead of landing in that person's portal.

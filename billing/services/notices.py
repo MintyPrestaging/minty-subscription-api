@@ -99,12 +99,14 @@ def build_subscription_notices(entity_id: str, user_id) -> dict:
         payer_user = sub_store._by_pk(User, payer_id)
         if payer_user:
             # One of Minty's own is "Minty Support", no address, to a customer (the owner,
-            # 2026-12-21); the viewer is their own user row.
+            # 2026-12-21) - but never the entity's own subscriber, which this is (2026-12-22);
+            # the viewer is their own user row.
             name, email = shown_person(
                 sub_store._by_pk(User, user_id) if user_id else None,
                 payer_user,
                 " ".join(p for p in (payer_user.first_name, payer_user.last_name) if p).strip(),
                 payer_user.email or "",
+                subscriber=payer_id,
             )
             payer = {"name": name, "email": email}
 
