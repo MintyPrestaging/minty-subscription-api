@@ -375,7 +375,12 @@ A trial continues after its end only when THAT module was confirmed and its cons
   read the same per-module rule.
 - Onboarding (owner, 2026-12-12): once a card is saved AND billing authorised, the modules picked
   at step 2 are confirmed (`checkout.confirm_onboarding_modules`, source `onboarding`) - at
-  finalize, or at a later `/billing/authorize`. Saving a card alone confirms nothing.
+  finalize, or at a later `/billing/authorize`. Saving a card alone confirms nothing. A later
+  authorise (All Set's _Add Payment Now_, after finalize started the trials with no subscriber)
+  first stamps the subscriber on the rows (`store.establish_entity_payer`, as finalize does when
+  the card came first) in the same transaction; before 2026-12-23 it skipped that, so the
+  modules stayed unconfirmed and the trials would have expired (found in the prestaging
+  run-through; `test_a_card_added_on_all_set_confirms_the_running_trials`).
 - **Removing the card undoes it** (the user, 2026-12-21): onboarding's `POST /billing/withdraw
   {entity_id}` (step 2's Remove on the card; subscriber only, 403 "Only this entity's subscriber can
   change its billing.") runs `checkout.withdraw_onboarding_billing` - the company's nomination

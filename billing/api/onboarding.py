@@ -283,11 +283,23 @@ def billing_authorize(request):
         # (the owner, 2026-12-12). Before finalize there are no trials yet - finalize
         # confirms them (``start_trials_for_enabled_modules``); after it, they are confirmed
         # here. Saving a card alone (``/billing/payment-methods/confirm``) confirms nothing.
+        from django.db import transaction
+
         from billing.services.checkout import confirm_onboarding_modules
 
-        payer = sub_store.payer_for_entity(str(entity.id))
-        if payer and str(payer) == str(uid):
-            confirm_onboarding_modules(str(entity.id), payer, uid)
+        with transaction.atomic():
+            payer = sub_store.payer_for_entity(str(entity.id))
+            if (
+                payer is None
+                and sub_store.module_rows_for_entity(str(entity.id))
+                and str(sub_store.confirmed_payer_for_entity(entity.id) or "") == str(uid)
+            ):
+                # All Set's card (prestaging run-through, 2026-12-23): finalize started the
+                # trials with no subscriber, so this authorise is what makes one - the stamp
+                # finalize makes when the card comes first (``start_trials_for_enabled_modules``).
+                payer = sub_store.establish_entity_payer(entity.id, uid)
+            if payer and str(payer) == str(uid):
+                confirm_onboarding_modules(str(entity.id), payer, uid)
     except CheckoutError as exc:
         return error(exc.message, exc.status)
     except Exception:

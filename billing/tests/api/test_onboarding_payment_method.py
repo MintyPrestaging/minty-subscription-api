@@ -624,6 +624,37 @@ def test_the_wizards_two_steps_in_order_leave_the_company_with_a_subscriber(
     assert str(store.payer_for_entity(str(entity.id))) == str(user.id)
 
 
+def test_a_card_added_on_all_set_confirms_the_running_trials(client, user, entity, on_account, catalogue):
+    """THE OTHER ORDER (prestaging run-through, 2026-12-23): the person skips the billing sheet,
+    finalize starts the trials with no subscriber, then All Set's _Add Payment Now_ saves a card
+    and calls ``/billing/authorize``. The owner's rule (2026-12-12): card saved AND billing
+    authorised confirms the step-2 modules - after finalize, here. The sheet then says the trial
+    continues, so the rows must say so too: a subscriber, ``confirmed_at`` and an 'activate'
+    consent per module, or the trials expire at term end."""
+    from billing.services import store
+
+    _enable(entity, user)
+    started = post_json(
+        client, "/api/onboarding/trials/start", {"entity_id": str(entity.id)}, **bearer(user)
+    )
+    assert started.status_code == 200, started.content
+    assert store.payer_for_entity(str(entity.id)) is None
+
+    authorize = post_json(
+        client, "/api/onboarding/billing/authorize", {"entity_id": str(entity.id)}, **bearer(user)
+    )
+
+    assert authorize.status_code == 200, authorize.content
+    assert str(store.payer_for_entity(str(entity.id))) == str(user.id)
+    row = EntityModuleSubscription.objects.get(entity_id=str(entity.id), function_code="PETTY_CASH")
+    assert row.phase == "trial"
+    assert store.trial_confirmed(row) is True
+    assert list(
+        EntityBillingConsent.objects.filter(entity_id=str(entity.id), function_code="PETTY_CASH")
+        .values_list("action", flat=True)
+    ) == ["activate"]
+
+
 def test_trials_start_is_idempotent(client, user, entity, catalogue):
     """A revisit of the All Set screen: the same date back, still one trial."""
     _enable(entity, user)
