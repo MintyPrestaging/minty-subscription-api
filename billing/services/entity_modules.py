@@ -145,6 +145,23 @@ def _enabled_state(entity_id: str) -> dict[str, bool]:
     return state
 
 
+def chosen_modules_for_entity(entity_id: str) -> set[str]:
+    """The modules the onboarding wizard chose for an entity: a map row whose
+    ``settings_json.chosen`` is true (accounts-api's module step since 2026-12-25 keeps the choice
+    there and switches nothing on), or one already switched on (a choice made before that).
+    No row is no module - the same fail-closed default as ``_enabled_state``."""
+    codes = dict(
+        EntityFunction.objects.filter(function_code__in=MODULE_CODES).values_list("id", "function_code")
+    )
+    chosen = set()
+    for function_id, enabled, settings in EntityFunctionMap.objects.filter(
+        entity_id=str(entity_id), entity_function_id__in=list(codes)
+    ).values_list("entity_function_id", "is_enabled", "settings_json"):
+        if enabled or (settings or {}).get("chosen"):
+            chosen.add(codes[function_id])
+    return chosen
+
+
 def get_enabled_modules_for_entities(entity_ids: list[str]) -> dict[str, set[str]]:
     """Map each entity id to the set of module codes that are enabled for it.
 

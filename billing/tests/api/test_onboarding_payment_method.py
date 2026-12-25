@@ -593,6 +593,33 @@ def test_trials_start_opens_the_trial_and_states_its_end(client, user, entity, c
     assert res.json() == {"trial_end": row.trial_end.isoformat()}
 
 
+def _choose(entity, code, chosen=True):
+    """The wizard's module step since 2026-12-25 (accounts-api): the choice in
+    ``settings_json.chosen``, the module left switched off."""
+    from minty_db.models import EntityFunction, EntityFunctionMap
+
+    fn = EntityFunction.objects.get(function_code=code)
+    EntityFunctionMap.objects.create(
+        entity_id=entity.id, entity_function_id=fn.id, is_enabled=False, settings_json={"chosen": chosen}
+    )
+
+
+def test_all_set_starts_the_trials_of_the_chosen_modules_and_switches_them_on(client, user, entity, catalogue):
+    """The user, 2026-12-25: a module chosen in the wizard is switched on here, at All Set, as its
+    trial starts - never at the module step. One unticked stays off with no trial."""
+    from billing.services import entity_modules
+
+    _choose(entity, "PETTY_CASH")
+    _choose(entity, "PAYMENT_REQUEST", chosen=False)
+
+    res = post_json(client, "/api/onboarding/trials/start", {"entity_id": str(entity.id)}, **bearer(user))
+
+    assert res.status_code == 200, res.content
+    rows = EntityModuleSubscription.objects.filter(entity_id=str(entity.id))
+    assert [(r.function_code, r.phase) for r in rows] == [("PETTY_CASH", "trial")]
+    assert entity_modules._enabled_state(str(entity.id)) == {"PETTY_CASH": True, "PAYMENT_REQUEST": False}
+
+
 def test_the_wizards_two_steps_in_order_leave_the_company_with_a_subscriber(
     client, user, entity, on_account, catalogue
 ):

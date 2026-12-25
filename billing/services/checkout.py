@@ -3564,8 +3564,10 @@ def reactivate_module(entity, user, function_code: str, *, confirmed: bool = Fal
 
 
 def start_trials_for_enabled_modules(entity, user) -> list:
-    """Start app-level trials for every enabled module the entity hasn't used one on
-    (called at the end of onboarding).
+    """Start app-level trials for every module the wizard chose that the entity hasn't used one on
+    (called at the end of onboarding). The wizard's module step keeps the choice and switches
+    nothing on (the user, 2026-12-25: ``entity_modules.chosen_modules_for_entity``); each trial
+    started here switches its module on (``start_module_trial``), so All Set is where modules turn on.
 
     Needs no customer and no card — the wizard lets a user skip the card, and that only
     matters when the trial ends (convert vs expire). Modules that already have a trial
@@ -3586,14 +3588,14 @@ def start_trials_for_enabled_modules(entity, user) -> list:
     it would convert. Skip the sheet and nothing is stamped, which is the whole point.
     """
     # Lazy import: the entity module service pulls in the full model graph.
-    from billing.services.entity_modules import get_enabled_modules_for_entities
+    from billing.services.entity_modules import chosen_modules_for_entity
 
-    enabled = get_enabled_modules_for_entities([entity.id]).get(entity.id, set())
-    if not enabled:
+    chosen = chosen_modules_for_entity(entity.id)
+    if not chosen:
         return []
 
     created = []
-    for code in sorted(enabled):
+    for code in sorted(chosen):
         plan = catalog.plan_for_module(code)
         if plan is None:
             continue

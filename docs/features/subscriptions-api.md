@@ -579,7 +579,7 @@ page down. Stateless: the "show once per session" claim stays Flask's.
 | GET / POST | `/billing/accounts` | `onboarding_billing_accounts` |
 | POST | `/billing/authorize` | `onboarding_billing_authorize` |
 | POST | `/billing/withdraw` | `onboarding_billing_withdraw` — **new 2026-12-21**: `{entity_id} → {has_billing_consent: false}`; takes the company off the payer's card, undoing `/billing/authorize` (see per-module trial activation) |
-| POST | `/trials/start` | **new** — `{entity_id} → {trial_end}`; what finalize calls. Establishes NO subscriber (2026-10-08) |
+| POST | `/trials/start` | **new** — `{entity_id} → {trial_end}`; what finalize calls. Establishes NO subscriber (2026-10-08). Starts the modules the wizard CHOSE (`entity_modules.chosen_modules_for_entity`: `settings_json.chosen`, or already on) and each trial switches its module on - the module step switches nothing on (the user, 2026-12-25) |
 
 Since 2026-10-06 minty-onboarding-api proxies the routes above here (`/billing/withdraw` since 2026-12-21) (not to Flask, whose
 copies are deleted), forwarding the wizard's onboarding token (`core/subscription_client.py`

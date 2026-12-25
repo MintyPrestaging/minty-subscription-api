@@ -255,8 +255,8 @@ def test_start_trial_requires_codes(monkeypatch):
 def test_onboarding_finalize_starts_app_trials(monkeypatch):
     checkout, calls = _setup(monkeypatch)
     monkeypatch.setattr(
-        "billing.services.entity_modules.get_enabled_modules_for_entities",
-        lambda ids: {"e1": {"PAYMENT_REQUEST"}},
+        "billing.services.entity_modules.chosen_modules_for_entity",
+        lambda entity_id: {"PAYMENT_REQUEST"},
     )
 
     created = checkout.start_trials_for_enabled_modules(_FakeEntity(), _FakeUser())
