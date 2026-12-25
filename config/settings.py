@@ -250,7 +250,9 @@ if MAIL_REDIRECT_TO and (MAIL_REDIRECT_TO.count("@") != 1 or any(c.isspace() for
 LOG_DIR = BASE_DIR / "logs"
 
 LOGGING = logging_config(
-    {"billing-api": "core.log", "billing-api.http": "api.log"},
+    {"billing-api": "core.log", "billing-api.http": "api.log",
+     # minty_shared.* (tokens, client, ui_events): printed bare until 2026-12-25
+     "minty_shared": "core.log"},
     log_dir=LOG_DIR,
     no_propagate=["billing-api.http"],
     level=os.environ.get("LOG_LEVEL", "INFO"),

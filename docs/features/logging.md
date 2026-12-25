@@ -15,6 +15,7 @@ defined once in [`minty-shared-py`](https://github.com/minty-live/minty-shared-p
 |---|---|---|
 | `billing-api` | everything the service logs | `logs/core.log` |
 | `billing-api.http` | one access line per request, `METHOD path status ms` (does not propagate) | `logs/api.log` |
+| `minty_shared` | minty-shared-py's loggers (`minty_shared.tokens`, `.client`, `.ui_events`). Added 2026-12-25 - without it Python printed their warnings bare (no time, level or trace) and dropped their INFO lines | `logs/core.log` |
 
 Both also go to stderr, which is what Render keeps.
 
