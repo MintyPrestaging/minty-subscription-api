@@ -75,6 +75,16 @@ def test_a_token_whose_sign_in_has_ended_is_refused(client, user, entity, hub_se
     assert res.status_code == 401 and res.json()["reason"] == "session_expired"
 
 
+def test_a_sign_out_ends_the_token_at_once(client, user, hub_sessions):
+    """The user, 2026-12-25 (minty-shared-py v0.45): the gate remembers "alive" for a minute, but
+    the sign-in's row is read on every call, so a sign-out ends the token at once."""
+    assert client.get("/api/me/subscriptions", **_bearer(make_token(user.id, sid="s1"))).status_code == 200
+    hub_sessions.end("s1")  # signed out: the row is gone
+    res = client.get("/api/me/subscriptions", **_bearer(make_token(user.id, sid="s1")))
+    assert res.status_code == 401 and res.json()["reason"] == "session_expired"
+    assert hub_sessions.calls == ["s1"]
+
+
 def test_accounts_api_unreachable_refuses_a_sign_in_not_confirmed_lately_with_a_503(client, user, entity,
                                                                                    hub_sessions):
     # minty-shared v0.9 (owner, 2026-11-19): a short grace, then refuse - never a sign-out. Both doors.
