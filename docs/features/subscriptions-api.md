@@ -208,7 +208,10 @@ payer from those rows, and its trial would expire having been told it would conv
 Mounted by `config/urls.py`; auth per router in `docs/features/authentication.md`. Bodies are
 `{"error": "<sentence>"}` with Flask's status codes (`core/exceptions.py`): 400 bad input, 401
 no/invalid token, 402 card declined, 403 not allowed / no consent, 404 not yours, 409
-already done, 5xx upstream. `billing/tests/test_contract.py` pins every table below.
+already done, 5xx upstream. A body or parameter the schema itself refuses is **422** in the shared error
+format (`minty_shared.django.errors`, 2026-12-25; was 400): one sentence naming the fields, and
+`fields` with one sentence per field (`billing/tests/test_schema_refusal.py`). `billing/tests/test_contract.py`
+pins every table below.
 
 **Users read "entity", never "company"** (owner, 2026-12-09): every refusal and success
 sentence and every email (subject, body, the "your entity" / "an entity" fallbacks) says

@@ -19,6 +19,7 @@ declined" into "something went wrong".
 import logging
 
 from minty_shared import tokens
+from minty_shared.django.errors import envelope, field_messages, validation_message
 from ninja.errors import AuthenticationError
 from ninja.errors import ValidationError as SchemaValidationError
 
@@ -60,56 +61,6 @@ class UpstreamError(Exception):
         self.status = status
 
 
-# django-ninja puts the param source in the first segment of ``loc`` and, for a body
-# model, the schema argument name in the second. Neither means anything to the person
-# reading the message.
-_LOC_NOISE = frozenset({
-    "body", "query", "path", "form", "header", "cookie", "file",
-    "payload", "data", "request",
-})
-
-
-def _field_names(errors):
-    """Readable field names from ninja's ``loc`` tuples, in order, deduplicated."""
-    names = []
-    for err in errors or []:
-        if not isinstance(err, dict):
-            continue
-        parts = [str(p) for p in (err.get("loc") or ()) if not isinstance(p, bool)]
-        parts = [p for p in parts if not p.isdigit()]
-        # Strip the source/wrapper segments. If that leaves nothing, the loc named no
-        # real field, so say nothing rather than naming 'body'.
-        meaningful = [p for p in parts if p not in _LOC_NOISE]
-        if not meaningful:
-            continue
-        name = meaningful[-1].replace("_", " ").strip()
-        if name and name not in names:
-            names.append(name)
-    return names
-
-
-def _join(names):
-    if len(names) == 1:
-        return names[0]
-    return "{} and {}".format(", ".join(names[:-1]), names[-1])
-
-
-def validation_message(errors):
-    """Turn ninja's ``[{type, loc, msg}, ...]`` into a single sentence.
-
-    Lifted from billing-backend/core/exceptions.py, which solved this for the same reason:
-    whatever reaches a user has to be a sentence, not serialised JSON in a toast.
-    """
-    names = _field_names(errors)
-    if not names:
-        return "Some of those details didn't look right. Mind checking them?"
-    joined = _join(names)
-    if all(str(e.get("type", "")).startswith("missing")
-           for e in errors if isinstance(e, dict)):
-        return f"I still need {joined} to continue."
-    return f"Mind checking {joined}? That didn't look quite right."
-
-
 def register_exception_handlers(api):
     @api.exception_handler(AuthenticationError)
     def on_unauthorized(request, exc):
@@ -142,12 +93,11 @@ def register_exception_handlers(api):
 
     @api.exception_handler(SchemaValidationError)
     def on_schema_validation(request, exc):
-        # The structured errors stay in the log; the body carries the sentence. 400, as
-        # every hand-written validation failure in Flask's subscription routes is.
+        # The structured errors stay in the log. The shared error format (2026-12-25): 422 with
+        # one sentence naming the fields, and one sentence per field for inline messages.
         logger.warning("Schema validation error: %s", exc.errors)
-        return api.create_response(
-            request, {"error": validation_message(exc.errors)}, status=400
-        )
+        body = envelope(validation_message(exc.errors), field_messages(exc.errors))
+        return api.create_response(request, body, status=422)
 
     @api.exception_handler(BillingError)
     def on_billing(request, exc):
